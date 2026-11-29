@@ -677,7 +677,7 @@ def semantic_program_id(program: str) -> str:
         # Ahead of the generic profile-link marker, which all three contain.
         ("const split = (container, own)", "invitation_cards"),
         ("scrollIntoView({ block: 'end' })", "invitation_scroll_last_card"),
-        ('main a[href*="/company/"]', "invitation_card_ready"),
+        ("entityAnchors(main).length > 0", "invitation_card_ready"),
         ("element.ownerDocument.location.href", "owner_document_address"),
         ("MAX_HEADING_CONTAINERS", "root_content"),
         ("collectPostBoundaries", "feed_post_boundaries"),
