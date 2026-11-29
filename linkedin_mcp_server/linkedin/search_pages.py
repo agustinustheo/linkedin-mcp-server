@@ -21,10 +21,11 @@ from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from linkedin_mcp_server.core import throttle
-from linkedin_mcp_server.core.exceptions import LinkedInOperationError
+from linkedin_mcp_server.core.exceptions import LinkedInOperationError, RateLimitError
 from linkedin_mcp_server.core.pacing import (
     PAGE_GAP_SECONDS,
     PagingGuard,
+    PagingRefusedError,
     halt_on_barrier,
 )
 from linkedin_mcp_server.error_diagnostics import build_issue_diagnostics
@@ -51,8 +52,22 @@ LINKEDIN_LAST_SEARCH_PAGE = 100
 SEARCH_TIMEOUT_FRACTION = 0.8
 
 StopReason = Literal[
-    "complete", "max_pages", "no_new_results", "time_budget", "throttled", "error"
+    "complete",
+    "max_pages",
+    "no_new_results",
+    "time_budget",
+    "throttled",
+    "budget",
+    "error",
 ]
+
+
+def _budget_error(refusal: PagingRefusedError) -> dict[str, Any]:
+    return {
+        "error_type": "paging_budget",
+        "error_message": str(refusal),
+        "retry_after": refusal.retry_after,
+    }
 
 
 def search_page_url(base_url: str, page: int) -> str:
@@ -123,7 +138,15 @@ async def read_search_pages(
             reason = "time_budget"
             break
 
-        await guard.before_load("page")
+        try:
+            await guard.before_load("page")
+        except PagingRefusedError as e:
+            if not texts:
+                raise
+            # Pages already read cost LinkedIn requests; keep them.
+            section_errors[section_name] = _budget_error(e)
+            reason = "budget"
+            break
         page_started = time.monotonic()
         url = search_page_url(base_url, current)
         throttled_before = throttle.throttled_count()
@@ -137,6 +160,13 @@ async def read_search_pages(
                     strict=True,
                 ),
             )
+        except RateLimitError as e:
+            guard.note_throttled(getattr(e, "suggested_wait_time", None))
+            if not texts:
+                raise
+            section_errors[section_name] = rate_limited_section_error()
+            reason = "throttled"
+            break
         except LinkedInOperationError as e:
             halt_on_barrier(guard, e)
             raise

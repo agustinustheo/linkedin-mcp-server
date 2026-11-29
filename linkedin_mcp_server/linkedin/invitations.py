@@ -22,11 +22,12 @@ from typing import Any, Literal
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from linkedin_mcp_server.core import throttle
-from linkedin_mcp_server.core.exceptions import LinkedInOperationError
+from linkedin_mcp_server.core.exceptions import LinkedInOperationError, RateLimitError
 from linkedin_mcp_server.core.pacing import (
     MAX_SCROLLS_PER_CALL,
     SCROLL_GAP_SECONDS,
     PagingGuard,
+    PagingRefusedError,
     halt_on_barrier,
     paging_guard,
 )
@@ -152,7 +153,14 @@ _SCROLL_LAST_CARD_JS = (
 }"""
 )
 
-_HAS_CARD_JS = '() => !!document.querySelector(\'main a[href*="/in/"], main a[href*="/company/"]\')'
+_HAS_CARD_JS = (
+    "() => {"
+    + _ENTITY_JS
+    + r"""
+  const main = document.querySelector('main');
+  return !!main && entityAnchors(main).length > 0;
+}"""
+)
 
 
 def _reference(key: str, text: str, direction: InvitationDirection) -> Reference | None:
@@ -209,7 +217,10 @@ class InvitationsReader:
             batch ceiling was reached first; continue at ``next_offset``),
             ``time_budget`` (the tool timeout was near; continue at
             ``next_offset``), ``depth_limit`` (``offset`` lies beyond what one
-            call can load; the cursor ends) or ``throttled``.
+            call can load; the cursor ends), ``budget`` (the paging budget ran
+            out mid-walk; continue later) or ``throttled``. Pages and cards
+            already read are returned whenever a walk stops early; only a
+            refusal before anything was read raises.
 
         Raises:
             PagingHaltedError: On a checkpoint, CAPTCHA or sign-in wall, after
@@ -230,11 +241,13 @@ class InvitationsReader:
             guard, self._navigator._navigate_to_page(url, allow_remember_me=False)
         )
         await self._guarded(guard, self._session.check_rate_limit())
+        card_seen = True
         try:
             await self._session.page.wait_for_function(
                 _HAS_CARD_JS, timeout=_FIRST_CARD_TIMEOUT_MS
             )
         except PlaywrightTimeoutError:
+            card_seen = False
             logger.debug("No invitation card appeared on %s", url)
         # Again, because the wait is long enough for a redirect to land: a
         # challenge that arrived during it would otherwise read as an empty
@@ -273,12 +286,28 @@ class InvitationsReader:
             ):
                 reason = "time_budget"
                 break
-            await guard.before_load("scroll")
+            try:
+                await guard.before_load("scroll")
+            except PagingRefusedError as e:
+                # The cards already loaded cost LinkedIn requests; keep them.
+                section_errors["invitations"] = {
+                    "error_type": "paging_budget",
+                    "error_message": str(e),
+                    "retry_after": e.retry_after,
+                }
+                reason = "budget"
+                break
             scrolls += 1
             before = len(cards)
             await self._session.run_on_linkedin(_SCROLL_LAST_CARD_JS)
             cards = await self._await_batch(before)
-            await self._guarded(guard, self._session.check_rate_limit())
+            try:
+                await self._guarded(guard, self._session.check_rate_limit())
+            except RateLimitError:
+                # The guard is already paused; return what was read.
+                section_errors["invitations"] = rate_limited_section_error()
+                reason = "throttled"
+                break
             empty_batches = empty_batches + 1 if len(cards) <= before else 0
 
         window = cards[offset:wanted]
@@ -294,6 +323,15 @@ class InvitationsReader:
                     f"Only the first {len(cards)} invitations can be loaded in "
                     f"one call, so offset {offset} is out of reach. LinkedIn "
                     "offers no way to start the list further down."
+                ),
+            }
+        if not card_seen and not cards:
+            section_errors["invitations"] = {
+                "error_type": "no_invitations_seen",
+                "error_message": (
+                    "No invitation appeared within "
+                    f"{_FIRST_CARD_TIMEOUT_MS // 1000} seconds. The list is most "
+                    "likely empty, but a page slow to load reads the same way."
                 ),
             }
         exhausted = reason in {"complete", "depth_limit"}

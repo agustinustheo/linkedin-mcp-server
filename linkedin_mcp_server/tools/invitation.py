@@ -93,7 +93,8 @@ def register_invitation_tools(
             complete (the list ended), limit (more may follow), scroll_cap
             or time_budget (this call stopped early; continue from
             next_offset), depth_limit (offset is deeper than one call can
-            load, about 300 sent or 600 received; next_offset is null) or
+            load, about 300 sent or 600 received; next_offset is null), budget
+            (the hourly or daily paging budget ran out; continue later) or
             throttled (LinkedIn answered 429/999; wait before continuing). Only invitations from or to members and pages are
             listed. The LLM should parse the raw text of each entry.
         """
@@ -137,7 +138,8 @@ def register_invitation_tools(
             complete (the list ended), limit (more may follow), scroll_cap
             or time_budget (this call stopped early; continue from
             next_offset), depth_limit (offset is deeper than one call can
-            load, about 300 sent or 600 received; next_offset is null) or
+            load, about 300 sent or 600 received; next_offset is null), budget
+            (the hourly or daily paging budget ran out; continue later) or
             throttled (LinkedIn answered 429/999; wait before continuing). Only invitations from or to members and pages are
             listed. The LLM should parse the raw text of each entry.
         """
