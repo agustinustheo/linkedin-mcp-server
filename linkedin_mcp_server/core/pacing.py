@@ -19,23 +19,26 @@ that hold across calls for the life of the process:
   retried through: only a person can clear one, and a restart of the server is
   the operator's way of saying they have.
 
-Pacing and budgets are kept in memory, per process. The halt and the cooldown
-are also written to ``paging-guard.json`` in the auth root, one level above
-``USER_DATA_DIR``, so a crash restart or a second process on the same profile
-honours them too. Deleting that file is the operator's override, once a person
-has cleared the challenge on linkedin.com.
+The halt, the cooldown, the budgets' load times and the last load are written
+to ``paging-guard.json`` in the auth root, one level above ``USER_DATA_DIR``,
+atomically and merged with what is already there, so a restart or a second
+process on the same profile honours them. Deleting that file is the operator's
+override for the halt and cooldown, once a person has cleared the challenge on
+linkedin.com; a running server notices on its next call.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
 import math
 import random
+import tempfile
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -103,12 +106,20 @@ class PagingHaltedError(LinkedInOperationError):
     def __init__(self, barrier: str):
         super().__init__(
             f"LinkedIn showed {barrier} while paging. The call stopped there "
-            "without retrying, and paging is halted for this server for 24 "
+            "without retrying, and this server will not open LinkedIn for 24 "
             "hours. Open LinkedIn in your own browser on this account and "
-            "clear it, then restart the server (and run --login if LinkedIn "
-            "signed the session out)."
+            "clear it (run --login if LinkedIn signed the session out), then "
+            f"delete {STATE_FILE_NAME} in the profile's parent directory."
         )
         self.barrier = barrier
+
+
+class PageNotServedError(LinkedInOperationError):
+    """LinkedIn answered a walk's request with a different page than asked.
+
+    Not a refusal and not retried: the walk stops, so a resumed call that was
+    handed page 1 again cannot report it as the page it asked for.
+    """
 
 
 def halt_on_barrier(guard: PagingGuard, exc: BaseException) -> None:
@@ -163,6 +174,8 @@ class PagingGuard:
     #: Where the halt and cooldown persist; returns None to keep them in memory.
     state_path: Callable[[], Path | None] = _default_state_path
     wall: Callable[[], float] = time.time
+    #: Wall-clock times of recent loads, per kind: wall time because they are
+    #: shared with other processes through the state file.
     _loads: dict[LoadKind, deque[float]] = field(
         default_factory=lambda: {"page": deque(), "scroll": deque()}
     )
@@ -170,6 +183,9 @@ class PagingGuard:
     _cooldown_until: float = 0.0
     _halted_until: float = 0.0
     _halt_reason: str | None = None
+    #: Whether this guard has seen its state file, so that the file's later
+    #: disappearance reads as the operator's override rather than a fresh start.
+    _persisted: bool = False
 
     def preflight(self, kind: LoadKind = "page", count: int = 1) -> None:
         """Refuse now, before any browser work, a walk that cannot proceed.
@@ -178,23 +194,8 @@ class PagingGuard:
             PagingRefusedError: While halted, cooling down, or when *count*
                 more loads of *kind* would exceed a rolling budget.
         """
-        self._load_state()
-        now = self.clock()
-        if now < self._halted_until:
-            raise PagingRefusedError(
-                f"Paging is halted because LinkedIn showed {self._halt_reason}. "
-                "Nothing will page until a person has opened LinkedIn in a "
-                "browser and cleared it, and then deleted "
-                f"{self._state_label()} (or until the halt expires).",
-                retry_after=math.ceil(self._halted_until - now),
-            )
-        if now < self._cooldown_until:
-            wait = math.ceil(self._cooldown_until - now)
-            raise PagingRefusedError(
-                "LinkedIn throttled this session during an earlier paged call "
-                f"(HTTP 429/999). Paging is paused for {wait} more seconds.",
-                retry_after=wait,
-            )
+        self.check_pause()
+        now = self.wall()
         for limit, window in BUDGETS[kind]:
             recent = self._recent(kind, window, now)
             if recent + count > limit:
@@ -206,6 +207,35 @@ class PagingGuard:
                     f"spent ({recent} used). Try again in {wait} seconds.",
                     retry_after=wait,
                 )
+
+    def check_pause(self) -> None:
+        """Refuse while halted or cooling down; budgets are not consulted.
+
+        Every tool that opens LinkedIn calls this before the browser, so a
+        halt or cooldown one walk earned stops profile reads and messages as
+        well, not only the next walk.
+
+        Raises:
+            PagingRefusedError: While halted or cooling down.
+        """
+        self._load_state()
+        now = self.clock()
+        if now < self._halted_until:
+            raise PagingRefusedError(
+                f"LinkedIn showed {self._halt_reason}, so this server is not "
+                "opening LinkedIn at all. Open LinkedIn in your own browser on "
+                "this account and clear it, then delete "
+                f"{self._state_label()} (or wait for the halt to expire).",
+                retry_after=math.ceil(self._halted_until - now),
+            )
+        if now < self._cooldown_until:
+            wait = math.ceil(self._cooldown_until - now)
+            raise PagingRefusedError(
+                "LinkedIn throttled this session (HTTP 429/999 or a rate-limit "
+                f"page), so this server is pausing LinkedIn for {wait} more "
+                "seconds.",
+                retry_after=wait,
+            )
 
     async def before_load(self, kind: LoadKind) -> None:
         """Wait out the randomized gap, then record one load of *kind*.
@@ -221,9 +251,9 @@ class PagingGuard:
             wait = self._last_load + gap - self.clock()
             if wait > 0:
                 await self.sleep(wait)
-        now = self.clock()
-        self._last_load = now
-        self._loads[kind].append(now)
+        self._last_load = self.clock()
+        self._loads[kind].append(self.wall())
+        self._save_state()
 
     def note_throttled(
         self, retry_after: int | None = None, *, evidence: bool = True
@@ -238,62 +268,121 @@ class PagingGuard:
         seconds = max(floor, retry_after or 0, throttle.throttled_retry_after() or 0)
         self._cooldown_until = max(self._cooldown_until, self.clock() + seconds)
         self._save_state()
-        logger.warning("Paging paused for %ds after LinkedIn throttled", seconds)
+        logger.warning("LinkedIn paused for %ds after it throttled", seconds)
 
     def note_barrier(self, reason: str) -> None:
-        """Halt every walk after a checkpoint, CAPTCHA, sign-in wall or restriction."""
+        """Halt everything after a checkpoint, CAPTCHA, sign-in wall or restriction."""
         self._halted_until = self.clock() + BARRIER_HALT_SECONDS
         self._halt_reason = reason
         self._save_state()
-        logger.warning("Paging halted for %ds: %s", BARRIER_HALT_SECONDS, reason)
+        logger.warning("LinkedIn halted for %ds: %s", BARRIER_HALT_SECONDS, reason)
 
     def _state_label(self) -> str:
         path = self.state_path()
         return str(path) if path is not None else "nothing (restart the server)"
 
-    def _save_state(self) -> None:
-        """Persist the halt and cooldown as wall-clock deadlines. Never raises."""
-        path = self.state_path()
-        if path is None:
-            return
-        offset = self.wall() - self.clock()
-        state = {
-            "halted_until": self._halted_until + offset if self._halt_reason else 0,
-            "halt_reason": self._halt_reason,
-            "cooldown_until": self._cooldown_until + offset,
-        }
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w") as handle:
-                json.dump(state, handle)
-        except OSError:
-            logger.warning("Could not persist the paging guard state", exc_info=True)
-
-    def _load_state(self) -> None:
-        """Adopt a persisted halt or cooldown that outlasts this process's own."""
-        path = self.state_path()
-        if path is None:
-            return
+    def _read_state(self, path: Path) -> dict[str, object] | None:
         try:
             state = json.loads(path.read_text())
         except FileNotFoundError:
-            return
+            return None
         except (OSError, ValueError):
             logger.warning("Ignoring an unreadable paging guard state at %s", path)
-            return
-        if not isinstance(state, dict):
-            return
-        offset = self.clock() - self.wall()
-        try:
-            halted = float(state.get("halted_until") or 0) + offset
-            cooldown = float(state.get("cooldown_until") or 0) + offset
-        except (TypeError, ValueError):
-            return
+            return {}
+        return state if isinstance(state, dict) else {}
+
+    def _merge(self, state: dict[str, object]) -> None:
+        """Adopt whatever in *state* is stricter than this guard's own."""
+        to_clock = self.clock() - self.wall()
+
+        def local(key: str) -> float | None:
+            # Zero or absent means "none"; a wall time becomes a clock reading.
+            value = state.get(key)
+            if not isinstance(value, int | float) or not value:
+                return None
+            return float(value) + to_clock
+
+        halted = local("halted_until") or 0.0
+        cooldown = local("cooldown_until") or 0.0
+        last_load = local("last_load")
         if halted > self._halted_until:
             self._halted_until = halted
             self._halt_reason = str(state.get("halt_reason") or "a challenge")
         self._cooldown_until = max(self._cooldown_until, cooldown)
+        if last_load is not None and (
+            self._last_load is None or last_load > self._last_load
+        ):
+            self._last_load = last_load
+        loads = state.get("loads")
+        if isinstance(loads, dict):
+            for kind in ("page", "scroll"):
+                theirs = loads.get(kind)
+                if not isinstance(theirs, list):
+                    continue
+                # A multiset union: the same load seen in memory and on disk
+                # counts once, and two loads in the same instant count twice.
+                merged = Counter(self._loads[kind]) | Counter(
+                    float(t) for t in theirs if isinstance(t, int | float)
+                )
+                self._loads[kind] = deque(sorted(merged.elements()))
+
+    def _load_state(self) -> None:
+        """Adopt the shared state; its removal clears the halt and cooldown."""
+        path = self.state_path()
+        if path is None:
+            return
+        state = self._read_state(path)
+        if state is None:
+            if self._persisted:
+                # The operator deleted the file: the documented override.
+                self._halted_until = 0.0
+                self._halt_reason = None
+                self._cooldown_until = 0.0
+                self._persisted = False
+            return
+        self._persisted = True
+        self._merge(state)
+
+    def _save_state(self) -> None:
+        """Merge with the file, then replace it atomically. Never raises."""
+        path = self.state_path()
+        if path is None:
+            return
+        # Merge first, so a write here can never shorten another process's
+        # halt or cooldown, or forget its loads.
+        disk = self._read_state(path)
+        if disk:
+            self._merge(disk)
+        to_wall = self.wall() - self.clock()
+        longest = max(w for budgets in BUDGETS.values() for _, w in budgets)
+        horizon = self.wall() - longest
+        state = {
+            "halted_until": self._halted_until + to_wall if self._halt_reason else 0,
+            "halt_reason": self._halt_reason,
+            "cooldown_until": (
+                self._cooldown_until + to_wall if self._cooldown_until else 0
+            ),
+            "last_load": self._last_load + to_wall if self._last_load else None,
+            "loads": {
+                kind: [t for t in self._loads[kind] if t > horizon]
+                for kind in ("page", "scroll")
+            },
+        }
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".paging-guard.")
+            try:
+                with os.fdopen(fd, "w") as handle:
+                    json.dump(state, handle)
+                os.chmod(tmp, 0o600)
+                os.replace(tmp, path)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp)
+                raise
+            self._persisted = True
+        except OSError:
+            logger.warning("Could not persist the paging guard state", exc_info=True)
 
     def _recent(self, kind: LoadKind, window: float, now: float) -> int:
         loads = self._loads[kind]

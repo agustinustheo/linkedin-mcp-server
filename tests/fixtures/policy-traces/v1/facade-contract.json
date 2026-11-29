@@ -552,7 +552,7 @@
             },
             "offset": {
               "default": 0,
-              "description": "How many invitations to skip, usually the previous call's\npagination.next_offset (default 0).",
+              "description": "How many invitations to skip, usually the previous call's\npagination.next_offset (default 0). Every call reloads the list\nfrom its top, so one call with a larger limit costs LinkedIn\nfar less than several chained offsets.",
               "maximum": 1000,
               "minimum": 0,
               "type": "integer"
@@ -608,7 +608,7 @@
             },
             "offset": {
               "default": 0,
-              "description": "How many invitations to skip, usually the previous call's\npagination.next_offset (default 0).",
+              "description": "How many invitations to skip, usually the previous call's\npagination.next_offset (default 0). Every call reloads the list\nfrom its top, so one call with a larger limit costs LinkedIn\nfar less than several chained offsets.",
               "maximum": 1000,
               "minimum": 0,
               "type": "integer"

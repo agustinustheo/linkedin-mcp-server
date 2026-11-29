@@ -3201,3 +3201,57 @@ class TestPagingGuardAtTheTools:
             await mcp.call_tool(
                 "search_people", {"keywords": "", "network": ["F"], "max_pages": 6}
             )
+
+
+class TestEveryToolHonoursTheGuard:
+    """A halt or cooldown keeps every LinkedIn tool off LinkedIn, not only walks."""
+
+    async def test_a_halt_refuses_before_readiness_or_the_browser(self, monkeypatch):
+        from linkedin_mcp_server import dependencies
+        from linkedin_mcp_server.core.pacing import paging_guard
+        from linkedin_mcp_server.error_handler import CodedToolError, ErrorCode
+
+        ready = AsyncMock()
+        browser = AsyncMock()
+        monkeypatch.setattr(dependencies, "ensure_tool_ready_or_raise", ready)
+        monkeypatch.setattr(dependencies, "get_or_create_browser", browser)
+        paging_guard().note_barrier("a checkpoint")
+
+        with pytest.raises(CodedToolError) as refused:
+            await dependencies.get_ready_extractor(None, tool_name="get_person_profile")
+
+        assert refused.value.code is ErrorCode.RATE_LIMITED
+        ready.assert_not_awaited()
+        browser.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        ("error", "paused"),
+        [
+            ("rate_limit", True),
+            ("restricted", True),
+            ("auth", False),
+        ],
+    )
+    async def test_another_tools_refusal_reaches_the_guard(self, error, paused):
+        from linkedin_mcp_server.core.exceptions import (
+            AccountRestrictedError,
+            AuthenticationError,
+            RateLimitError,
+        )
+        from linkedin_mcp_server.core.pacing import PagingRefusedError, paging_guard
+        from linkedin_mcp_server.error_handler import raise_tool_error
+
+        exc = {
+            "rate_limit": RateLimitError("slow down", suggested_wait_time=60),
+            "restricted": AccountRestrictedError(),
+            "auth": AuthenticationError("signed out"),
+        }[error]
+
+        with pytest.raises(Exception):
+            raise_tool_error(exc, "get_person_profile")
+
+        if paused:
+            with pytest.raises(PagingRefusedError):
+                paging_guard().check_pause()
+        else:
+            paging_guard().check_pause()

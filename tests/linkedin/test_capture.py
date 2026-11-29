@@ -2454,3 +2454,29 @@ class TestStrictCapture:
                 "search_results",
                 CapturePlan(CaptureMode.SEARCH_RESULTS, strict=True),
             )
+
+    @pytest.mark.parametrize(("strict", "closes"), [(True, False), (False, True)])
+    async def test_only_an_ordinary_capture_closes_modals(
+        self, mock_page, strict, closes
+    ):
+        mock_page.evaluate = AsyncMock(
+            return_value={"source": "root", "text": "Results", "references": []}
+        )
+        capture = _capture(mock_page)
+        modal = AsyncMock(return_value=False)
+        with (
+            patch.object(capture._navigator, "_navigate_to_page", AsyncMock()),
+            patch.object(capture._navigator, "_raise_if_auth_barrier", AsyncMock()),
+            patch(
+                "linkedin_mcp_server.linkedin.session.detect_rate_limit", AsyncMock()
+            ),
+            patch("linkedin_mcp_server.linkedin.session.scroll_to_bottom", AsyncMock()),
+            patch("linkedin_mcp_server.linkedin.session.handle_modal_close", modal),
+        ):
+            await capture.capture(
+                "https://www.linkedin.com/search/results/people/?keywords=",
+                "search_results",
+                CapturePlan(CaptureMode.SEARCH_RESULTS, strict=strict),
+            )
+
+        assert modal.await_count == (1 if closes else 0)

@@ -73,7 +73,10 @@ def register_invitation_tools(
         """
         List the pending connection invitations you have received.
 
-        Read-only: never accepts or ignores an invitation. Each entry has the
+        Read-only: never accepts or ignores an invitation. Before acting on
+        an entry with connect_with_person, note that it SENDS an invitation
+        when none is pending from that member, so only use it on members this
+        list returned. Each entry has the
         sender's name, headline, mutual connections and note, when they wrote
         one. The list loads in batches as it scrolls, paced several seconds
         apart and capped per call and per hour to keep the account safe.
@@ -81,7 +84,9 @@ def register_invitation_tools(
         Args:
             ctx: FastMCP context for progress reporting
             offset: How many invitations to skip, usually the previous call's
-                pagination.next_offset (default 0).
+                pagination.next_offset (default 0). Every call reloads the list
+                from its top, so one call with a larger limit costs LinkedIn
+                far less than several chained offsets.
             limit: Invitations to return (1-100, default 50).
         Returns:
             Dict with url, sections (invitations -> raw text, one entry per
@@ -94,8 +99,9 @@ def register_invitation_tools(
             or time_budget (this call stopped early; continue from
             next_offset), depth_limit (offset is deeper than one call can
             load, about 300 sent or 600 received; next_offset is null), budget
-            (the hourly or daily paging budget ran out; continue later) or
-            throttled (LinkedIn answered 429/999; wait before continuing).
+            (the hourly or daily paging budget ran out; continue later),
+            throttled (LinkedIn answered 429/999; wait before continuing) or
+            error (a read failed mid-walk; the cards read are returned).
             Only invitations from or to members and pages are listed. The LLM
             should parse the raw text of each entry.
         """
@@ -127,7 +133,9 @@ def register_invitation_tools(
         Args:
             ctx: FastMCP context for progress reporting
             offset: How many invitations to skip, usually the previous call's
-                pagination.next_offset (default 0).
+                pagination.next_offset (default 0). Every call reloads the list
+                from its top, so one call with a larger limit costs LinkedIn
+                far less than several chained offsets.
             limit: Invitations to return (1-100, default 50).
         Returns:
             Dict with url, sections (invitations -> raw text, one entry per
@@ -140,8 +148,9 @@ def register_invitation_tools(
             or time_budget (this call stopped early; continue from
             next_offset), depth_limit (offset is deeper than one call can
             load, about 300 sent or 600 received; next_offset is null), budget
-            (the hourly or daily paging budget ran out; continue later) or
-            throttled (LinkedIn answered 429/999; wait before continuing).
+            (the hourly or daily paging budget ran out; continue later),
+            throttled (LinkedIn answered 429/999; wait before continuing) or
+            error (a read failed mid-walk; the cards read are returned).
             Only invitations from or to members and pages are listed. The LLM
             should parse the raw text of each entry.
         """

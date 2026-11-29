@@ -63,6 +63,7 @@ StopReason = Literal[
     "throttled",
     "budget",
     "empty_page",
+    "page_not_served",
     "error",
 ]
 
@@ -85,6 +86,26 @@ def search_page_url(base_url: str, page: int) -> str:
     ]
     query.append(("page", str(page)))
     return urlunsplit(parts._replace(query=urlencode(query)))
+
+
+def _landed_url(capture: SectionCapture) -> str | None:
+    """Where the last capture landed, or None when it did not navigate."""
+    url = getattr(capture, "last_landed_url", None)
+    return url if isinstance(url, str) else None
+
+
+def _served_as_requested(base_url: str, landed: str, page: int) -> bool:
+    """Whether *landed* is the search *base_url* names, at results page *page*.
+
+    LinkedIn keeps ``&page=N`` on the address it serves (measured, and past
+    the last page too), so a landing without it, or on another route, was not
+    the page asked for.
+    """
+    want, got = urlsplit(base_url), urlsplit(landed)
+    if got.path.rstrip("/") != want.path.rstrip("/"):
+        return False
+    served = dict(parse_qsl(got.query)).get("page", "1")
+    return served == str(page)
 
 
 def _result_urls(references: list[Reference], kinds: frozenset[str]) -> list[str]:
@@ -208,6 +229,21 @@ async def read_search_pages(
             reason = "error"
             break
 
+        landed = _landed_url(capture)
+        if landed is not None and not _served_as_requested(base_url, landed, current):
+            # A resumed call handed page 1 again would otherwise report it as
+            # the page it asked for and advance; a redirect elsewhere would be
+            # read as results. Neither is retried, and the cursor ends.
+            section_errors[section_name] = {
+                "error_type": "page_not_served",
+                "error_message": (
+                    f"LinkedIn did not serve results page {current} "
+                    f"(it landed on {urlsplit(landed).path}); nothing from that "
+                    "page was kept."
+                ),
+            }
+            reason = "page_not_served"
+            break
         pages_fetched += 1
         if not extracted.text:
             if texts:
@@ -248,7 +284,7 @@ async def read_search_pages(
     if reason == "max_pages" and current > LINKEDIN_LAST_SEARCH_PAGE:
         # The hundredth page was read: there is no page to continue to.
         reason = "complete"
-    exhausted = reason in {"complete", "no_new_results"}
+    exhausted = reason in {"complete", "no_new_results", "page_not_served"}
     pagination: dict[str, Any] = {
         "page": page,
         "pages_fetched": pages_fetched,

@@ -15,7 +15,12 @@ from fastmcp.exceptions import NotFoundError, ToolError, ValidationError
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import ToolResult
 
-from linkedin_mcp_server.core.pacing import PagingHaltedError, PagingRefusedError
+from linkedin_mcp_server.core.pacing import (
+    PageNotServedError,
+    PagingHaltedError,
+    PagingRefusedError,
+    paging_guard,
+)
 from linkedin_mcp_server.core.proxy_errors import (
     redact_proxy_credentials,
     redacted_copy,
@@ -187,6 +192,29 @@ def _raise_tool_error_with_diagnostics(
     raise CodedToolError(message, code) from exception
 
 
+def _feed_the_paging_guard(exception: Exception) -> None:
+    """Let any tool's refusal from LinkedIn pause every tool, walks included.
+
+    A restriction halts and a throttle (429/999 recorded during this browser
+    call, or a rate-limit page) pauses, whichever tool met it. An
+    ``AuthenticationError`` is left alone: outside a walk it cannot tell a
+    challenge from an expired session, and the session's own re-login flow
+    handles it. Walks halt on it themselves. Never raises.
+    """
+    if isinstance(exception, PagingRefusedError | PagingHaltedError):
+        return
+    try:
+        guard = paging_guard()
+        if isinstance(exception, AccountRestrictedError):
+            guard.note_barrier("an account restriction")
+        elif isinstance(exception, RateLimitError):
+            guard.note_throttled(getattr(exception, "suggested_wait_time", None))
+        elif throttle_evidence() is not None:
+            guard.note_throttled()
+    except Exception:
+        logger.debug("Could not update the paging guard", exc_info=True)
+
+
 def raise_tool_error(exception: Exception, context: str = "") -> NoReturn:
     """Shape the failure, then say so when LinkedIn was throttling this call.
 
@@ -207,6 +235,7 @@ def raise_tool_error(exception: Exception, context: str = "") -> NoReturn:
     and an unclassified one stays ``internal``: a refused beacon during the
     call does not prove it is why the call failed.
     """
+    _feed_the_paging_guard(exception)
     try:
         _shape_tool_error(exception, context=context)
     except ToolError as shaped:
@@ -420,6 +449,10 @@ def _shape_tool_error(exception: Exception, context: str = "") -> NoReturn:
             ErrorCode.RATE_LIMITED,
             retry_after=exception.retry_after,
         ) from exception
+
+    elif isinstance(exception, PageNotServedError):
+        logger.warning("Page not served%s: %s", ctx, exception)
+        raise CodedToolError(str(exception), ErrorCode.PAGE_UNREADABLE) from exception
 
     elif isinstance(exception, PagingHaltedError):
         logger.warning("Paging halted%s: %s", ctx, exception)

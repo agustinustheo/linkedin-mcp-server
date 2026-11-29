@@ -19,6 +19,7 @@ from linkedin_mcp_server.core.exceptions import AuthenticationError, RateLimitEr
 from linkedin_mcp_server.core.pacing import (
     MAX_SCROLLS_PER_CALL,
     PagingGuard,
+    PageNotServedError,
     PagingHaltedError,
     PagingRefusedError,
 )
@@ -64,9 +65,18 @@ class _Session:
         self.now += seconds
 
 
+def _lands(session: "_Session") -> Any:
+    """A navigation that lands where it was sent, as a healthy one does."""
+
+    async def navigate(url: str, **kwargs: Any) -> None:
+        session.page.url = url
+
+    return navigate
+
+
 def _reader(session: _Session) -> tuple[InvitationsReader, AsyncMock]:
     navigator = MagicMock()
-    navigator._navigate_to_page = AsyncMock()
+    navigator._navigate_to_page = AsyncMock(side_effect=_lands(session))
     navigator._raise_if_auth_barrier = AsyncMock()
     return (
         InvitationsReader(cast(PageSession, session), cast(PageNavigator, navigator)),
@@ -297,7 +307,7 @@ async def test_linkedins_retry_after_sets_the_cooldown():
 async def test_a_budget_spent_mid_walk_returns_the_cards_already_loaded():
     guard = _guard()
     for _ in range(pacing_module.BUDGETS["scroll"][0][0] - 1):
-        guard._loads["scroll"].append(guard.clock())
+        guard._loads["scroll"].append(guard.wall())
     session = _Session(_cards(10), _cards(20))
     _growing(session)
     reader, _ = _reader(session)
@@ -359,7 +369,7 @@ async def test_a_sign_in_surface_without_a_challenge_route_halts():
     guard = _guard()
     session = _Session(_cards(10))
     navigator = MagicMock()
-    navigator._navigate_to_page = AsyncMock()
+    navigator._navigate_to_page = AsyncMock(side_effect=_lands(session))
     navigator._raise_if_auth_barrier = AsyncMock(
         side_effect=AuthenticationError("sign-in")
     )
@@ -417,3 +427,83 @@ def test_entry_text_has_no_blank_line_to_split_on():
     assert _entry_text("Name \n wants to connect\n\n\nHeadline\n") == (
         "Name\nwants to connect\nHeadline"
     )
+
+
+async def test_a_challenge_redirect_during_the_first_wait_halts():
+    guard = _guard()
+    session = _Session(_cards(10))
+    session.page.wait_for_function.side_effect = RuntimeError(
+        "Execution context was destroyed"
+    )
+    navigator = MagicMock()
+    navigator._navigate_to_page = AsyncMock(side_effect=_lands(session))
+    # The page went to a challenge while the reader waited for cards.
+    navigator._raise_if_auth_barrier = AsyncMock(
+        side_effect=AuthenticationError("checkpoint")
+    )
+    reader = InvitationsReader(
+        cast(PageSession, session), cast(PageNavigator, navigator)
+    )
+
+    with pytest.raises(PagingHaltedError):
+        await reader.list_invitations("received", guard=guard)
+
+    with pytest.raises(PagingRefusedError):
+        guard.preflight("page")
+
+
+async def test_a_failed_scroll_mid_walk_keeps_the_cards_read():
+    session = _Session(_cards(10))
+
+    def broken() -> None:
+        raise RuntimeError("Target page, context or browser has been closed")
+
+    session.scroll_effect = broken
+    reader, _ = _reader(session)
+
+    result = await reader.list_invitations("sent", limit=50, guard=_guard())
+
+    assert result["pagination"]["reason"] == "error"
+    assert result["pagination"]["returned"] == 10
+    assert result["pagination"]["next_offset"] == 10
+
+
+async def test_a_landing_off_the_invitation_list_reads_nothing():
+    session = _Session(_cards(10))
+    navigator = MagicMock()
+
+    async def to_the_feed(url: str, **kwargs: Any) -> None:
+        session.page.url = "https://www.linkedin.com/feed/"
+
+    navigator._navigate_to_page = AsyncMock(side_effect=to_the_feed)
+    navigator._raise_if_auth_barrier = AsyncMock()
+    reader = InvitationsReader(
+        cast(PageSession, session), cast(PageNavigator, navigator)
+    )
+
+    with pytest.raises(PageNotServedError):
+        await reader.list_invitations("sent", guard=_guard())
+
+    assert session.scrolls == 0
+
+
+async def test_the_documented_offset_loop_reads_every_invitation_exactly_once():
+    seen: list[str] = []
+    offset: int | None = 0
+    calls = 0
+    while offset is not None:
+        calls += 1
+        assert calls < 20
+        session = _Session(_cards(10))
+        grown = iter([20, 30, 37, 37, 37])
+        session.scroll_effect = lambda s=session, g=grown: s.reads.append(
+            _cards(next(g, 37))
+        )
+        reader, _ = _reader(session)
+        result = await reader.list_invitations(
+            "sent", offset=offset, limit=15, guard=_guard()
+        )
+        seen += [r["url"] for r in result.get("references", {}).get("invitations", [])]
+        offset = result["pagination"]["next_offset"]
+
+    assert seen == [f"/in/m-{i}/" for i in range(37)]

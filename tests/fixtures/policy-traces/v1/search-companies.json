@@ -68,11 +68,6 @@
       "timeout_ms": null
     },
     {
-      "call": "search_companies",
-      "dismissed": false,
-      "kind": "boundary.modal"
-    },
-    {
       "arg": null,
       "call": "search_companies",
       "kind": "wait_for_function",
