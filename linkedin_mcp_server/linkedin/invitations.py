@@ -25,6 +25,7 @@ from linkedin_mcp_server.core import throttle
 from linkedin_mcp_server.core.exceptions import LinkedInOperationError
 from linkedin_mcp_server.core.pacing import (
     MAX_SCROLLS_PER_CALL,
+    SCROLL_GAP_SECONDS,
     PagingGuard,
     halt_on_barrier,
     paging_guard,
@@ -53,6 +54,8 @@ _BATCH_TIMEOUT_SECONDS = 8.0
 _BATCH_POLL_SECONDS = 0.5
 _EMPTY_BATCHES_TO_FINISH = 2
 _FIRST_CARD_TIMEOUT_MS = 10000
+#: Share of the tool timeout the walk may spend, like the search walk.
+_TIMEOUT_FRACTION = 0.8
 
 _KINDS: dict[str, ReferenceKind] = {
     "in": "person",
@@ -192,6 +195,7 @@ class InvitationsReader:
         offset: int = 0,
         limit: int = DEFAULT_INVITATION_LIMIT,
         guard: PagingGuard | None = None,
+        tool_timeout: float | None = None,
     ) -> dict[str, Any]:
         """Read invitations ``offset`` to ``offset + limit`` of one list.
 
@@ -202,7 +206,10 @@ class InvitationsReader:
             a blank line and listed in the same order as ``references``.
             ``reason`` is ``complete`` (the list ended), ``limit`` (more may
             follow; continue at ``next_offset``), ``scroll_cap`` (this call's
-            batch ceiling was reached first) or ``throttled``.
+            batch ceiling was reached first; continue at ``next_offset``),
+            ``time_budget`` (the tool timeout was near; continue at
+            ``next_offset``), ``depth_limit`` (``offset`` lies beyond what one
+            call can load; the cursor ends) or ``throttled``.
 
         Raises:
             PagingHaltedError: On a checkpoint, CAPTCHA or sign-in wall, after
@@ -213,11 +220,15 @@ class InvitationsReader:
         """
         guard = guard or paging_guard()
         url = INVITATION_MANAGER_URLS[direction]
+        started = self._session.monotonic()
+        budget = None if tool_timeout is None else tool_timeout * _TIMEOUT_FRACTION
         wanted = offset + limit
 
         await guard.before_load("page")
         throttled_before = throttle.throttled_count()
-        await self._guarded(guard, self._navigator._navigate_to_page(url))
+        await self._guarded(
+            guard, self._navigator._navigate_to_page(url, allow_remember_me=False)
+        )
         await self._guarded(guard, self._session.check_rate_limit())
         try:
             await self._session.page.wait_for_function(
@@ -225,6 +236,10 @@ class InvitationsReader:
             )
         except PlaywrightTimeoutError:
             logger.debug("No invitation card appeared on %s", url)
+        # Again, because the wait is long enough for a redirect to land: a
+        # challenge that arrived during it would otherwise read as an empty
+        # list, and nothing would halt the next call.
+        await self._guarded(guard, self._session.check_rate_limit())
 
         cards = await self._read_cards()
         reason: str | None = None
@@ -233,7 +248,7 @@ class InvitationsReader:
         empty_batches = 0
         while True:
             if throttle.throttled_count() > throttled_before:
-                guard.note_throttled()
+                guard.note_throttled(throttle.throttled_retry_after())
                 section_errors["invitations"] = rate_limited_section_error()
                 reason = "throttled"
                 break
@@ -244,7 +259,19 @@ class InvitationsReader:
                 reason = "complete"
                 break
             if scrolls >= MAX_SCROLLS_PER_CALL:
-                reason = "scroll_cap"
+                # Short of the offset, a later call would reload the same
+                # prefix and stop at the same place, so say so and end the
+                # cursor rather than hand back one that cannot advance.
+                reason = "scroll_cap" if len(cards) > offset else "depth_limit"
+                break
+            if (
+                budget is not None
+                and self._session.monotonic()
+                - started
+                + (SCROLL_GAP_SECONDS[1] + _BATCH_TIMEOUT_SECONDS)
+                > budget
+            ):
+                reason = "time_budget"
                 break
             await guard.before_load("scroll")
             scrolls += 1
@@ -260,7 +287,16 @@ class InvitationsReader:
             for card in window
             if (ref := _reference(card["key"], card["text"], direction)) is not None
         ]
-        exhausted = reason == "complete"
+        if reason == "depth_limit":
+            section_errors["invitations"] = {
+                "error_type": "depth_limit",
+                "error_message": (
+                    f"Only the first {len(cards)} invitations can be loaded in "
+                    f"one call, so offset {offset} is out of reach. LinkedIn "
+                    "offers no way to start the list further down."
+                ),
+            }
+        exhausted = reason in {"complete", "depth_limit"}
         next_offset = offset + len(window)
         result: dict[str, Any] = {
             "url": url,

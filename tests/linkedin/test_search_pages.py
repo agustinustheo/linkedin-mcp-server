@@ -148,6 +148,48 @@ async def test_no_page_past_linkedins_hundredth_is_requested():
     assert result["pagination"]["next_page"] is None
 
 
+async def test_the_hundredth_page_ends_the_cursor():
+    capture = _Capture(_page(990))
+
+    result = await _walk(capture, page=LINKEDIN_LAST_SEARCH_PAGE)
+
+    assert result["pagination"]["next_page"] is None
+    assert result["pagination"]["reason"] == "complete"
+
+
+async def test_every_capture_is_strict():
+    capture = _Capture(_page(0), _page(10))
+
+    await _walk(capture, max_pages=2)
+
+    assert all(plan.strict for plan in capture.plans)
+
+
+async def test_linkedins_retry_after_sets_the_cooldown():
+    guard = _guard()
+
+    def throttled_page() -> ExtractedSection:
+        throttle._record(
+            type(
+                "R",
+                (),
+                {
+                    "status": 429,
+                    "url": "https://www.linkedin.com/voyager/x",
+                    "headers": {"retry-after": "7200"},
+                    "request": None,
+                },
+            )()
+        )
+        return _page(0)
+
+    await _walk(_Capture(throttled_page), guard=guard)
+
+    with pytest.raises(PagingRefusedError) as refused:
+        guard.preflight("page")
+    assert refused.value.retry_after == 7200
+
+
 async def test_a_429_stops_the_walk_keeps_what_was_read_and_pauses_paging():
     guard = _guard()
 

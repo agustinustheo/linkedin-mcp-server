@@ -336,11 +336,23 @@ class PageNavigator:
             unregister_navigation_listener()
 
     async def _navigate_to_page(
-        self, url: str, *, deadline: float | None = None
+        self,
+        url: str,
+        *,
+        deadline: float | None = None,
+        allow_remember_me: bool = True,
     ) -> None:
-        """Navigate to a LinkedIn page and fail fast on auth barriers."""
+        """Navigate to a LinkedIn page and fail fast on auth barriers.
+
+        ``allow_remember_me=False`` refuses LinkedIn's saved-account chooser
+        instead of clicking through it, so the barrier is raised as found.
+        Page walks use it: a walk takes no action of its own on a sign-in
+        surface.
+        """
         logger.debug("_navigate_to_page: target=%s", url)
-        await self._goto_with_auth_checks(url, deadline=deadline)
+        await self._goto_with_auth_checks(
+            url, deadline=deadline, allow_remember_me=allow_remember_me
+        )
 
     @contextmanager
     def _watching_navigations(self) -> Generator[list[str]]:

@@ -251,10 +251,11 @@ class LinkedInExtractor:
         *,
         offset: int = 0,
         limit: int = 50,
+        tool_timeout: float | None = None,
     ) -> dict[str, Any]:
         """Read the received or sent invitation list without acting on it."""
         return await self._invitations.list_invitations(
-            direction, offset=offset, limit=limit
+            direction, offset=offset, limit=limit, tool_timeout=tool_timeout
         )
 
     async def search_posts(

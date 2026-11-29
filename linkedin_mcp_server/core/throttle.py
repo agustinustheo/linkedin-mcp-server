@@ -114,6 +114,12 @@ def throttled_count() -> int:
     return _count
 
 
+def throttled_retry_after() -> int | None:
+    """The ``Retry-After`` LinkedIn last sent with a refusal during this call."""
+    last = _latest
+    return last.retry_after if last is not None else None
+
+
 def throttle_evidence() -> str | None:
     """One sentence naming this call's throttling, or None when there was none.
 
