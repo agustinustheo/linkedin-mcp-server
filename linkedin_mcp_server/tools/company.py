@@ -6,6 +6,7 @@ with configurable section selection.
 """
 
 import logging
+import time
 from typing import Annotated, Any
 
 from fastmcp import Context, FastMCP
@@ -13,6 +14,11 @@ from pydantic import Field
 
 from linkedin_mcp_server.callbacks import MCPContextProgressCallback
 from linkedin_mcp_server.config.schema import DEFAULT_TOOL_TIMEOUT_SECONDS
+from linkedin_mcp_server.core.pacing import (
+    DEFAULT_SEARCH_PAGES,
+    MAX_SEARCH_PAGES_PER_CALL,
+    paging_guard,
+)
 from linkedin_mcp_server.dependencies import get_ready_extractor, tool_errors
 from linkedin_mcp_server.linkedin import parse_company_sections
 from linkedin_mcp_server.linkedin.contracts import RATE_LIMITED_SECTION_TEXT
@@ -22,6 +28,7 @@ from linkedin_mcp_server.linkedin.identifiers import (
     normalize_company_identifier,
 )
 from linkedin_mcp_server.linkedin.link_metadata import Reference
+from linkedin_mcp_server.linkedin.search_pages import LINKEDIN_LAST_SEARCH_PAGE
 
 logger = logging.getLogger(__name__)
 
@@ -159,26 +166,50 @@ def register_company_tools(
     async def search_companies(
         keywords: str,
         ctx: Context,
+        page: Annotated[int, Field(ge=1, le=LINKEDIN_LAST_SEARCH_PAGE)] = 1,
+        max_pages: Annotated[
+            int, Field(ge=1, le=MAX_SEARCH_PAGES_PER_CALL)
+        ] = DEFAULT_SEARCH_PAGES,
     ) -> dict[str, Any]:
         """
-        Search for companies on LinkedIn.
+        Search for companies on LinkedIn, one or more result pages at a time.
+
+        Results come ten to a page; continue with page=pagination.next_page
+        until next_page is null. Pages are paced and capped like search_people.
 
         Args:
             keywords: Search keywords (e.g., "fintech", "anthropic", "electric vehicles")
             ctx: FastMCP context for progress reporting
+            page: 1-based results page to start at (1-100). Pass the previous
+                call's pagination.next_page to continue.
+            max_pages: Consecutive pages to read in this call (1-5, default 1).
 
         Returns:
-            Dict with url, sections (search_results -> raw text), and optional references.
+            Dict with url, sections (search_results -> raw text, pages
+            separated by "---"), optional references, and pagination
+            ({page, pages_fetched, next_page, reason}) as in search_people.
             The LLM should parse the raw text to extract individual companies and their pages.
         """
+        paging_guard().preflight("page", count=1)
+        started = time.monotonic()
         extractor = await get_ready_extractor(ctx, tool_name="search_companies")
-        logger.info("Searching companies: keywords='%s'", keywords)
+        logger.info(
+            "Searching companies: keywords='%s', page=%d, max_pages=%d",
+            keywords,
+            page,
+            max_pages,
+        )
 
         await ctx.report_progress(
             progress=0, total=100, message="Starting company search"
         )
 
-        result = await extractor.search_companies(keywords)
+        result = await extractor.search_companies(
+            keywords,
+            page=page,
+            max_pages=max_pages,
+            tool_timeout=max(0.0, tool_timeout - (time.monotonic() - started)),
+        )
 
         await ctx.report_progress(progress=100, total=100, message="Complete")
 

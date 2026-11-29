@@ -72,6 +72,8 @@ Every tool that reads LinkedIn returns `{"url": str, "sections": {name: raw_text
 - `unknown_sections`: section names the caller asked for that do not exist.
 - `job_ids`: returned by `search_jobs` and `get_saved_jobs`.
 - `total` and `promoted_job_ids`: returned by `search_jobs`. `total` is `{count, exact}`, the result count LinkedIn advertises. `promoted_job_ids` is the promoted subset of `job_ids`.
+- `pagination` on `search_people` and `search_companies`: always present. `{page, pages_fetched, next_page, reason}`, where `next_page` is the page to request next and null once results ran out.
+- `pagination` on `get_received_invitations` and `get_sent_invitations`: `{offset, returned, loaded, next_offset, reason}`, where `next_offset` is the offset to request next and null once the list ended.
 - `pagination`: returned by `search_jobs` unless a failure stopped it. `{pages_fetched, next_offset, reason}`, where `reason` is `complete`, `max_pages`, `time_budget` or `no_new_ids`.
 - `apply`: returned by `get_job_apply_url` instead of `sections`. `{type, url?}`, where `type` is `easy_apply`, `external`, `applied`, `closed` or `unknown`.
 - `apply` beside `sections`: added by `get_job_details` when the posting shows it was applied to or has closed. `{type}`, where `type` is `applied` or `closed`.

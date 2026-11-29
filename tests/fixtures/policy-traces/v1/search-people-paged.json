@@ -1,0 +1,564 @@
+{
+  "call": {
+    "arguments": {
+      "keywords": "",
+      "max_pages": 5,
+      "network": [
+        "F"
+      ],
+      "page": 2
+    },
+    "method": "search_people"
+  },
+  "events": [
+    {
+      "call": "search_people",
+      "callback_id": "callback-1",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "search_people",
+      "extra": {
+        "target_url": "https://www.linkedin.com/search/results/people/?keywords=&network=%5B%22F%22%5D&page=2",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "search_people",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/search/results/people/?keywords=&network=%5B%22F%22%5D&page=2",
+      "requested_url": "https://www.linkedin.com/search/results/people/?keywords=&network=%5B%22F%22%5D&page=2",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "search_people",
+      "description": "goto https://www.linkedin.com/search/results/people/?keywords=&network=%5B%22F%22%5D&page=2",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "search_people",
+      "extra": {
+        "target_url": "https://www.linkedin.com/search/results/people/?keywords=&network=%5B%22F%22%5D&page=2",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "search_people",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "search_people",
+      "callback_id": "callback-1",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "search_people",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "search_people",
+      "kind": "wait_for_selector",
+      "operation": "main",
+      "selector": "main",
+      "state": "visible",
+      "timeout_ms": null
+    },
+    {
+      "call": "search_people",
+      "dismissed": false,
+      "kind": "boundary.modal"
+    },
+    {
+      "arg": null,
+      "call": "search_people",
+      "kind": "wait_for_function",
+      "operation": "main_text_100",
+      "program_digest": "5a4a89d4de2a",
+      "timeout_ms": 10000
+    },
+    {
+      "actual_scrolls": 2,
+      "call": "search_people",
+      "kind": "boundary.scroll_body",
+      "max_scrolls": 5,
+      "pause_time": 0.5
+    },
+    {
+      "arg": {
+        "selectors": [
+          "main"
+        ]
+      },
+      "call": "search_people",
+      "kind": "evaluate",
+      "operation": "root_content",
+      "program_digest": "e6b2be4ebddd"
+    },
+    {
+      "call": "search_people",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 6.789772014701498
+    },
+    {
+      "call": "search_people",
+      "callback_id": "callback-2",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "search_people",
+      "extra": {
+        "target_url": "https://www.linkedin.com/search/results/people/?keywords=&network=%5B%22F%22%5D&page=3",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "search_people",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/search/results/people/?keywords=&network=%5B%22F%22%5D&page=3",
+      "requested_url": "https://www.linkedin.com/search/results/people/?keywords=&network=%5B%22F%22%5D&page=3",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "search_people",
+      "description": "goto https://www.linkedin.com/search/results/people/?keywords=&network=%5B%22F%22%5D&page=3",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "search_people",
+      "extra": {
+        "target_url": "https://www.linkedin.com/search/results/people/?keywords=&network=%5B%22F%22%5D&page=3",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "search_people",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "search_people",
+      "callback_id": "callback-2",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "search_people",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "search_people",
+      "kind": "wait_for_selector",
+      "operation": "main",
+      "selector": "main",
+      "state": "visible",
+      "timeout_ms": null
+    },
+    {
+      "call": "search_people",
+      "dismissed": false,
+      "kind": "boundary.modal"
+    },
+    {
+      "arg": null,
+      "call": "search_people",
+      "kind": "wait_for_function",
+      "operation": "main_text_100",
+      "program_digest": "5a4a89d4de2a",
+      "timeout_ms": 10000
+    },
+    {
+      "actual_scrolls": 2,
+      "call": "search_people",
+      "kind": "boundary.scroll_body",
+      "max_scrolls": 5,
+      "pause_time": 0.5
+    },
+    {
+      "arg": {
+        "selectors": [
+          "main"
+        ]
+      },
+      "call": "search_people",
+      "kind": "evaluate",
+      "operation": "root_content",
+      "program_digest": "e6b2be4ebddd"
+    },
+    {
+      "call": "search_people",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 5.102857904154234
+    },
+    {
+      "call": "search_people",
+      "callback_id": "callback-3",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "search_people",
+      "extra": {
+        "target_url": "https://www.linkedin.com/search/results/people/?keywords=&network=%5B%22F%22%5D&page=4",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "search_people",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/search/results/people/?keywords=&network=%5B%22F%22%5D&page=4",
+      "requested_url": "https://www.linkedin.com/search/results/people/?keywords=&network=%5B%22F%22%5D&page=4",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "search_people",
+      "description": "goto https://www.linkedin.com/search/results/people/?keywords=&network=%5B%22F%22%5D&page=4",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "search_people",
+      "extra": {
+        "target_url": "https://www.linkedin.com/search/results/people/?keywords=&network=%5B%22F%22%5D&page=4",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "search_people",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "search_people",
+      "callback_id": "callback-3",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "search_people",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "search_people",
+      "kind": "wait_for_selector",
+      "operation": "main",
+      "selector": "main",
+      "state": "visible",
+      "timeout_ms": null
+    },
+    {
+      "call": "search_people",
+      "dismissed": false,
+      "kind": "boundary.modal"
+    },
+    {
+      "arg": null,
+      "call": "search_people",
+      "kind": "wait_for_function",
+      "operation": "main_text_100",
+      "program_digest": "5a4a89d4de2a",
+      "timeout_ms": 10000
+    },
+    {
+      "actual_scrolls": 2,
+      "call": "search_people",
+      "kind": "boundary.scroll_body",
+      "max_scrolls": 5,
+      "pause_time": 0.5
+    },
+    {
+      "arg": {
+        "selectors": [
+          "main"
+        ]
+      },
+      "call": "search_people",
+      "kind": "evaluate",
+      "operation": "root_content",
+      "program_digest": "e6b2be4ebddd"
+    }
+  ],
+  "result": {
+    "pagination": {
+      "next_page": null,
+      "page": 2,
+      "pages_fetched": 3,
+      "reason": "complete"
+    },
+    "references": {
+      "search_results": [
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Member 10",
+          "url": "/in/member-10/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Mutual 10",
+          "url": "/in/mutual-10/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Member 11",
+          "url": "/in/member-11/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Mutual 11",
+          "url": "/in/mutual-11/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Member 12",
+          "url": "/in/member-12/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Mutual 12",
+          "url": "/in/mutual-12/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Member 13",
+          "url": "/in/member-13/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Mutual 13",
+          "url": "/in/mutual-13/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Member 14",
+          "url": "/in/member-14/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Mutual 14",
+          "url": "/in/mutual-14/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Member 15",
+          "url": "/in/member-15/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Mutual 15",
+          "url": "/in/mutual-15/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Member 16",
+          "url": "/in/member-16/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Mutual 16",
+          "url": "/in/mutual-16/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Member 17",
+          "url": "/in/member-17/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Mutual 17",
+          "url": "/in/mutual-17/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Member 18",
+          "url": "/in/member-18/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Mutual 18",
+          "url": "/in/mutual-18/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Member 19",
+          "url": "/in/member-19/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Mutual 19",
+          "url": "/in/mutual-19/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Member 20",
+          "url": "/in/member-20/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Mutual 20",
+          "url": "/in/mutual-20/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Member 21",
+          "url": "/in/member-21/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Mutual 21",
+          "url": "/in/mutual-21/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Member 22",
+          "url": "/in/member-22/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Mutual 22",
+          "url": "/in/mutual-22/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Member 23",
+          "url": "/in/member-23/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Mutual 23",
+          "url": "/in/mutual-23/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Member 24",
+          "url": "/in/member-24/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Mutual 24",
+          "url": "/in/mutual-24/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Member 25",
+          "url": "/in/member-25/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Mutual 25",
+          "url": "/in/mutual-25/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Member 26",
+          "url": "/in/member-26/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Mutual 26",
+          "url": "/in/mutual-26/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Member 27",
+          "url": "/in/member-27/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Mutual 27",
+          "url": "/in/mutual-27/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Member 28",
+          "url": "/in/member-28/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Mutual 28",
+          "url": "/in/mutual-28/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Member 29",
+          "url": "/in/member-29/"
+        },
+        {
+          "context": "search result",
+          "kind": "person",
+          "text": "Mutual 29",
+          "url": "/in/mutual-29/"
+        }
+      ]
+    },
+    "section_names": [
+      "search_results"
+    ],
+    "sections": {
+      "search_results": "Member 10 • 1st\nMutual 10 is a mutual connection\n\nMember 11 • 1st\nMutual 11 is a mutual connection\n\nMember 12 • 1st\nMutual 12 is a mutual connection\n\nMember 13 • 1st\nMutual 13 is a mutual connection\n\nMember 14 • 1st\nMutual 14 is a mutual connection\n\nMember 15 • 1st\nMutual 15 is a mutual connection\n\nMember 16 • 1st\nMutual 16 is a mutual connection\n\nMember 17 • 1st\nMutual 17 is a mutual connection\n\nMember 18 • 1st\nMutual 18 is a mutual connection\n\nMember 19 • 1st\nMutual 19 is a mutual connection\n---\nMember 20 • 1st\nMutual 20 is a mutual connection\n\nMember 21 • 1st\nMutual 21 is a mutual connection\n\nMember 22 • 1st\nMutual 22 is a mutual connection\n\nMember 23 • 1st\nMutual 23 is a mutual connection\n\nMember 24 • 1st\nMutual 24 is a mutual connection\n\nMember 25 • 1st\nMutual 25 is a mutual connection\n\nMember 26 • 1st\nMutual 26 is a mutual connection\n\nMember 27 • 1st\nMutual 27 is a mutual connection\n\nMember 28 • 1st\nMutual 28 is a mutual connection\n\nMember 29 • 1st\nMutual 29 is a mutual connection"
+    },
+    "url": "https://www.linkedin.com/search/results/people/?keywords=&network=%5B%22F%22%5D"
+  },
+  "scenario": "search_people__paged_to_the_end",
+  "schema_version": 1
+}

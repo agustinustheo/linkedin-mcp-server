@@ -1,0 +1,94 @@
+<!doctype html>
+<!--
+  Synthetic invitation manager, built from the structure measured on
+  /mynetwork/invitation-manager/{received,sent}/ in November 2026. No real
+  markup, names or class names; only the shape the reader depends on:
+
+  - The list scrolls inside a nested container, not the document
+    (document.scrollingElement.scrollHeight equalled the 720px viewport).
+  - The list container holds an empty separator before every card, then one
+    wrapper per lazily appended batch, each holding separators and cards.
+  - Each card links its member twice (photo and name) and nothing else by
+    profile URL; mutual connections are plain text; the note sits inside it.
+  - Received cards carry Ignore and Accept buttons, sent cards a Withdraw
+    anchor that links back to the sent page.
+  - Ten cards render first; bringing the last into view appends the next
+    batch.
+
+  __TOTAL__ and __BATCH__ are substituted by the test.
+-->
+<html>
+<head>
+  <title>Invitations | LinkedIn</title>
+  <style>
+    body { margin: 0; }
+    #scroller { height: 600px; overflow-y: auto; }
+    .card { min-height: 140px; }
+  </style>
+</head>
+<body>
+  <nav><a href="https://www.linkedin.com/in/me/">Me</a></nav>
+  <main>
+    <div id="scroller">
+      <section>
+        <h1>Manage invitations</h1>
+        <a href="https://www.linkedin.com/mynetwork/invitation-manager/received">Received</a>
+        <a href="https://www.linkedin.com/mynetwork/invitation-manager/sent">Sent</a>
+        <div id="list"></div>
+        <div id="sentinel"></div>
+      </section>
+    </div>
+  </main>
+  <script>
+    const TOTAL = __TOTAL__;
+    const BATCH = __BATCH__;
+    const SENT = location.pathname.includes('/sent/');
+    const list = document.getElementById('list');
+    let rendered = 0;
+
+    // Any control pressed is recorded; the reader must leave this empty.
+    const pressed = (event) => {
+      event.preventDefault();
+      document.body.dataset.pressed = (document.body.dataset.pressed || '') + event.target.textContent + ';';
+    };
+
+    const card = (i) => {
+      const profile = `https://www.linkedin.com/in/member-${i}/`;
+      const el = document.createElement('div');
+      el.className = 'card';
+      el.setAttribute('componentkey', `card-${i}`);
+      el.innerHTML = `
+        <div><a href="${profile}"><img alt="" width="48" height="48"></a></div>
+        <div>
+          <a href="${profile}"><p>Member ${i}</p></a>
+          <p>Headline of member ${i}</p>
+          ${SENT ? `<p>Sent ${i + 1} days ago</p>` : `<p>Mutual Person ${i} is a mutual connection</p>`}
+        </div>
+        ${SENT
+          ? `<a href="https://www.linkedin.com/mynetwork/invitation-manager/sent/">Withdraw</a>`
+          : `<button type="button">Ignore</button><button type="button">Accept</button>`}
+        <div><p>Note from member ${i}</p></div>`;
+      for (const control of el.querySelectorAll('a, button')) control.addEventListener('click', pressed);
+      return el;
+    };
+
+    const append = (parent, count) => {
+      for (let n = 0; n < count && rendered < TOTAL; n++) {
+        parent.appendChild(document.createElement('div'));  // empty separator
+        parent.appendChild(card(rendered++));
+      }
+    };
+
+    append(list, Math.min(10, TOTAL));
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting) || rendered >= TOTAL) return;
+      setTimeout(() => {
+        const wrapper = document.createElement('div');
+        append(wrapper, BATCH);
+        list.appendChild(wrapper);
+      }, 150);
+    }, { root: document.getElementById('scroller'), rootMargin: '0px 0px 300px 0px' });
+    observer.observe(document.getElementById('sentinel'));
+  </script>
+</body>
+</html>

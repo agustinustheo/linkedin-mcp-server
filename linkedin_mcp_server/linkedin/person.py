@@ -12,10 +12,10 @@ from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from linkedin_mcp_server.core.destination import is_linkedin_landing
 from linkedin_mcp_server.core.exceptions import LinkedInOperationError
+from linkedin_mcp_server.core.pacing import DEFAULT_SEARCH_PAGES, paging_guard
 from linkedin_mcp_server.error_diagnostics import build_issue_diagnostics
 from linkedin_mcp_server.linkedin.capture import (
     CaptureMode,
-    CapturePlan,
     SectionCapture,
 )
 from linkedin_mcp_server.linkedin.contracts import (
@@ -30,6 +30,7 @@ from linkedin_mcp_server.linkedin.identifiers import (
 from linkedin_mcp_server.linkedin.link_metadata import Reference
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.profile_page import ProfilePageReader
+from linkedin_mcp_server.linkedin.search_pages import read_search_pages
 from linkedin_mcp_server.linkedin.search_urls import build_people_search_url
 from linkedin_mcp_server.linkedin.session import NAV_DELAY, PageSession
 from linkedin_mcp_server.linkedin.text import SIDEBAR_CHROME_EN
@@ -482,8 +483,12 @@ class PersonReader:
         network: list[str] | None = None,
         current_company: str | None = None,
         connection_of: str | None = None,
+        *,
+        page: int = 1,
+        max_pages: int = DEFAULT_SEARCH_PAGES,
+        tool_timeout: float | None = None,
     ) -> dict[str, Any]:
-        """Search for people and extract the results page.
+        """Search for people and extract one or more results pages.
 
         Args:
             keywords: Free-text query ("software engineer", "recruiter at Google").
@@ -511,9 +516,17 @@ class PersonReader:
                 that is the mutual connections. LinkedIn drops the facet
                 silently when the member is 3rd-degree or beyond, returning
                 the unfiltered network rather than an empty list.
+            page: The 1-based results page to start at, usually the
+                ``next_page`` an earlier call returned.
+            max_pages: How many consecutive pages to read, paced and capped by
+                the process-wide paging guard.
+            tool_timeout: What is left of the tool's own timeout, so the walk
+                stops early rather than being cancelled with its pages.
 
         Returns:
-            {url, sections: {name: text}}
+            {url, sections: {search_results: text}, references?,
+            section_errors?, pagination: {page, pages_fetched, next_page,
+            reason}}
         """
         # Builds before it navigates, and the builder refuses a filter
         # LinkedIn would swallow, so an invalid token costs no page load.
@@ -524,30 +537,12 @@ class PersonReader:
             current_company=current_company,
             connection_of=connection_of,
         )
-        extracted = await self._capture.capture(
+        return await read_search_pages(
+            self._capture,
+            paging_guard(),
             url,
-            section_name="search_results",
-            plan=CapturePlan(CaptureMode.SEARCH_RESULTS),
+            result_kinds=frozenset({"person"}),
+            page=page,
+            max_pages=max_pages,
+            tool_timeout=tool_timeout,
         )
-
-        sections: dict[str, str] = {}
-        references: dict[str, list[Reference]] = {}
-        section_errors: dict[str, dict[str, Any]] = {}
-        if extracted.text and extracted.text != RATE_LIMITED_SECTION_TEXT:
-            sections["search_results"] = extracted.text
-            if extracted.references:
-                references["search_results"] = extracted.references
-        elif extracted.text == RATE_LIMITED_SECTION_TEXT:
-            section_errors["search_results"] = rate_limited_section_error()
-        elif extracted.error:
-            section_errors["search_results"] = extracted.error
-
-        result: dict[str, Any] = {
-            "url": url,
-            "sections": sections,
-        }
-        if references:
-            result["references"] = references
-        if section_errors:
-            result["section_errors"] = section_errors
-        return result

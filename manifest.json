@@ -65,6 +65,14 @@
       "description": "Extract profile URLs from LinkedIn sidebar recommendation sections on a profile page"
     },
     {
+      "name": "get_received_invitations",
+      "description": "List pending connection invitations you received, with an offset cursor. Read-only: never accepts or ignores"
+    },
+    {
+      "name": "get_sent_invitations",
+      "description": "List pending connection invitations you sent, with an offset cursor. Read-only: never withdraws or sends"
+    },
+    {
       "name": "get_company_profile",
       "description": "Extract comprehensive company information and details. About-section references may include a company_urn entry carrying the numeric id LinkedIn's people-search uses in its currentCompany URL facet."
     },
@@ -74,7 +82,7 @@
     },
     {
       "name": "search_companies",
-      "description": "Search for companies on LinkedIn by keywords"
+      "description": "Search for companies on LinkedIn by keywords, reading later result pages with a page cursor"
     },
     {
       "name": "get_company_employees",
@@ -106,7 +114,7 @@
     },
     {
       "name": "search_people",
-      "description": "Search for people on LinkedIn by keywords, location, connection degree (1st/2nd/3rd), current company, and mutual connections"
+      "description": "Search for people on LinkedIn by keywords, location, connection degree (1st/2nd/3rd), current company, and mutual connections, reading later result pages with a page cursor"
     },
     {
       "name": "get_inbox",

@@ -13,13 +13,14 @@ A Model Context Protocol (MCP) server that connects AI assistants to LinkedIn. A
 - **Messaging**: List the inbox, read a conversation by username or thread ID, search messages by keyword, archive a conversation by thread ID, and compose/send a new message or reply inside an existing thread by thread ID, InMail included, both with explicit confirmation (profile-based send may open a separate DM, so replies go through the thread)
 - **Company Profiles**: Extract comprehensive company data, including the LinkedIn company URN id (used by LinkedIn's people-search `currentCompany` URL facet)
 - **Company Employees**: List employees at a company with optional keyword filtering
-- **Company Search**: Search for companies by keyword
+- **Company Search**: Search for companies by keyword, reading later result pages with a `page` cursor
 - **Job Details**: Retrieve job posting information
 - **Easy Apply Forms**: Read the questions of a job's Easy Apply form, with each field's type, options and prefilled value, without typing or submitting
 - **Job Search**: Search for jobs with keywords and location filters
 - **Saved Jobs**: List job postings saved by the authenticated user
 - **Dismiss Jobs**: Dismiss a job from job search so later searches no longer show it
-- **People Search**: Search for people by keywords, location, connection degree, current company, and mutual connections
+- **People Search**: Search for people by keywords, location, connection degree, current company, and mutual connections, reading later result pages with a `page` cursor (paced and capped per call and per hour)
+- **Invitations**: List the pending connection invitations you received or sent, with an offset cursor; read-only, never accepts, ignores, withdraws or sends
 - **Person Posts**: Get recent activity/posts from a person's profile
 - **Company Posts**: Get recent posts from a company's LinkedIn feed
 - **Home Feed**: Get recent posts from the authenticated user's LinkedIn home feed

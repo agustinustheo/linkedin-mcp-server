@@ -159,7 +159,16 @@ async def test_tool_schema_trace_keeps_people_boundary_coercion_and_inventory():
         "tool_schemas"
     ]
 
-    assert len(schemas) == 25
+    assert len(schemas) == 27
+    # The per-call page ceiling is part of the published schema, so a client
+    # cannot ask one call for more pages than the guard is built around.
+    for tool in ("search_people", "search_companies"):
+        properties = schemas[tool]["input"]["properties"]
+        assert properties["max_pages"]["maximum"] == 5
+        assert properties["max_pages"]["default"] == 1
+        assert properties["page"]["maximum"] == 100
+    for tool in ("get_received_invitations", "get_sent_invitations"):
+        assert schemas[tool]["input"]["properties"]["limit"]["maximum"] == 100
     network = schemas["search_people"]["input"]["properties"]["network"]
     assert network["anyOf"] == [
         {"items": {"type": "string"}, "type": "array"},

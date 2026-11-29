@@ -1,0 +1,208 @@
+"""Read consecutive pages of a LinkedIn search results list.
+
+People and company searches render ten results per page and page with the
+``page`` query parameter (measured: ``&page=2`` serves results 11-20 behind a
+``Previous 1 2 ... 10 Next`` control). A call reads ``max_pages`` pages from
+``page`` onward and says where the next call should start, so a caller walks
+the list to its end across calls without any one call costing more than the
+pacing guard allows.
+
+Every page goes through :class:`~linkedin_mcp_server.core.pacing.PagingGuard`:
+a randomized gap before it, a rolling budget, a cooldown after a 429 or 999,
+and a halt after a checkpoint, CAPTCHA or sign-in wall. A page is never
+retried through any of those.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any, Literal
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from linkedin_mcp_server.core import throttle
+from linkedin_mcp_server.core.exceptions import LinkedInOperationError
+from linkedin_mcp_server.core.pacing import (
+    PAGE_GAP_SECONDS,
+    PagingGuard,
+    halt_on_barrier,
+)
+from linkedin_mcp_server.error_diagnostics import build_issue_diagnostics
+from linkedin_mcp_server.linkedin.capture import (
+    CaptureMode,
+    CapturePlan,
+    SectionCapture,
+)
+from linkedin_mcp_server.linkedin.contracts import (
+    RATE_LIMITED_SECTION_TEXT,
+    rate_limited_section_error,
+)
+from linkedin_mcp_server.linkedin.link_metadata import (
+    PAGED_SEARCH_REFERENCE_CAP,
+    Reference,
+    dedupe_references,
+)
+
+logger = logging.getLogger(__name__)
+
+#: LinkedIn serves no search page past the hundredth (1,000 results).
+LINKEDIN_LAST_SEARCH_PAGE = 100
+#: Share of the tool timeout the walk may spend, like search_jobs.
+SEARCH_TIMEOUT_FRACTION = 0.8
+
+StopReason = Literal[
+    "complete", "max_pages", "no_new_results", "time_budget", "throttled", "error"
+]
+
+
+def search_page_url(base_url: str, page: int) -> str:
+    """*base_url* with ``page`` set; page 1 keeps the URL a search always had."""
+    if page <= 1:
+        return base_url
+    parts = urlsplit(base_url)
+    query = [
+        (k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "page"
+    ]
+    query.append(("page", str(page)))
+    return urlunsplit(parts._replace(query=urlencode(query)))
+
+
+def _result_urls(references: list[Reference], kinds: frozenset[str]) -> list[str]:
+    return [ref["url"] for ref in references if ref.get("kind") in kinds]
+
+
+async def read_search_pages(
+    capture: SectionCapture,
+    guard: PagingGuard,
+    base_url: str,
+    *,
+    result_kinds: frozenset[str],
+    page: int = 1,
+    max_pages: int = 1,
+    tool_timeout: float | None = None,
+    section_name: str = "search_results",
+) -> dict[str, Any]:
+    """Read up to *max_pages* search pages starting at *page*.
+
+    Returns ``{url, sections, references?, section_errors?, pagination}`` where
+    ``pagination`` is ``{page, pages_fetched, next_page, reason}``.
+    ``next_page`` is the cursor for the next call and is ``None`` once the list
+    is known to be exhausted: a page came back without results (LinkedIn's
+    no-results notice past the last page) or repeated earlier ones. The end is
+    found by reading one page past it rather than from the pager, whose
+    numbers are a window around the current page and not the last page.
+
+    Raises:
+        PagingHaltedError: On a checkpoint, CAPTCHA or sign-in wall, after
+            halting the guard. Never retried, and no login is started.
+        AccountRestrictedError, RateLimitError: After halting or pausing the
+            guard; never retried here.
+        PagingRefusedError: When the guard refuses the walk.
+    """
+    started = time.monotonic()
+    budget = None if tool_timeout is None else tool_timeout * SEARCH_TIMEOUT_FRACTION
+    slowest = 0.0
+
+    texts: list[str] = []
+    references: list[Reference] = []
+    section_errors: dict[str, dict[str, Any]] = {}
+    seen: set[str] = set()
+    current = page
+    pages_fetched = 0
+    reason: StopReason | None = None
+
+    for index in range(max_pages):
+        if current > LINKEDIN_LAST_SEARCH_PAGE:
+            reason = "complete"
+            break
+        if (
+            index > 0
+            and budget is not None
+            and (time.monotonic() - started) + slowest + PAGE_GAP_SECONDS[1] > budget
+        ):
+            reason = "time_budget"
+            break
+
+        await guard.before_load("page")
+        page_started = time.monotonic()
+        url = search_page_url(base_url, current)
+        throttled_before = throttle.throttled_count()
+        try:
+            extracted = await capture.capture(
+                url,
+                section_name=section_name,
+                plan=CapturePlan(
+                    CaptureMode.SEARCH_RESULTS,
+                    reference_cap=PAGED_SEARCH_REFERENCE_CAP,
+                ),
+            )
+        except LinkedInOperationError as e:
+            halt_on_barrier(guard, e)
+            raise
+        except Exception as e:
+            logger.warning("Error on search page %d: %s", current, e)
+            section_errors[section_name] = build_issue_diagnostics(
+                e, context="search_pages", target_url=url, section_name=section_name
+            )
+            reason = "error"
+            break
+        slowest = max(slowest, time.monotonic() - page_started)
+
+        if (
+            throttle.throttled_count() > throttled_before
+            or extracted.text == RATE_LIMITED_SECTION_TEXT
+        ):
+            guard.note_throttled()
+            section_errors[section_name] = rate_limited_section_error()
+            reason = "throttled"
+            break
+        if not extracted.text and extracted.error:
+            section_errors[section_name] = extracted.error
+            reason = "error"
+            break
+
+        pages_fetched += 1
+        if not extracted.text:
+            # Nothing rendered, so nothing to page through either. Links
+            # without text are dropped, as a single-page search always did.
+            reason = "complete"
+            break
+        urls = _result_urls(extracted.references, result_kinds)
+        if not urls:
+            # A page past the end renders LinkedIn's no-results notice, which
+            # links no result. The first page keeps its text, which is what a
+            # search with no matches always answered; a later one is only the
+            # notice that the list already ended.
+            if not texts:
+                texts.append(extracted.text)
+                references.extend(extracted.references)
+            reason = "complete"
+            break
+        if not any(u not in seen for u in urls):
+            reason = "no_new_results"
+            break
+        seen.update(urls)
+        texts.append(extracted.text)
+        references.extend(extracted.references)
+        current += 1
+    else:
+        reason = "max_pages"
+
+    exhausted = reason in {"complete", "no_new_results"}
+    pagination: dict[str, Any] = {
+        "page": page,
+        "pages_fetched": pages_fetched,
+        "next_page": None if exhausted else current,
+        "reason": reason,
+    }
+
+    result: dict[str, Any] = {
+        "url": base_url,
+        "sections": {section_name: "\n---\n".join(texts)} if texts else {},
+        "pagination": pagination,
+    }
+    if references:
+        result["references"] = {section_name: dedupe_references(references)}
+    if section_errors:
+        result["section_errors"] = section_errors
+    return result
