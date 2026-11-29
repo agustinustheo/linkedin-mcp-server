@@ -4,7 +4,7 @@ import logging
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, Callable, Coroutine, Literal, NoReturn, cast
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import anyio
 import pydantic
@@ -59,6 +59,7 @@ def _make_mock_extractor(result: dict) -> MagicMock:
     mock.reply_to_conversation = AsyncMock(return_value=result)
     mock.get_my_profile = AsyncMock(return_value=result)
     mock.search_companies = AsyncMock(return_value=result)
+    mock.get_invitations = AsyncMock(return_value=result)
     mock.search_posts = AsyncMock(return_value=result)
     mock.get_company_employees = AsyncMock(return_value=result)
     mock.extract_page = AsyncMock(
@@ -68,7 +69,15 @@ def _make_mock_extractor(result: dict) -> MagicMock:
     return mock
 
 
-_TOOL_MODULES = ("person", "company", "job", "messaging", "feed", "post")
+_TOOL_MODULES = (
+    "person",
+    "company",
+    "job",
+    "messaging",
+    "feed",
+    "post",
+    "invitation",
+)
 
 
 @pytest.fixture
@@ -301,6 +310,8 @@ _A_VALID_CALL = [
     ("person", "search_people", {"keywords": "engineer"}),
     ("person", "connect_with_person", {"linkedin_username": "alice"}),
     ("person", "get_sidebar_profiles", {"linkedin_username": "alice"}),
+    ("invitation", "get_received_invitations", {}),
+    ("invitation", "get_sent_invitations", {}),
     ("person", "get_my_profile", {}),
     ("company", "get_company_profile", {"company_name": "anthropic"}),
     ("company", "get_company_posts", {"company_name": "anthropic"}),
@@ -899,6 +910,9 @@ class TestPersonTool:
             network=None,
             current_company=None,
             connection_of=None,
+            page=1,
+            max_pages=1,
+            tool_timeout=ANY,
         )
 
     async def test_search_people_with_network_and_company_filters(
@@ -936,6 +950,9 @@ class TestPersonTool:
             network=["F"],
             current_company="1115",
             connection_of=None,
+            page=1,
+            max_pages=1,
+            tool_timeout=ANY,
         )
 
     async def test_search_people_with_connection_of_filter(
@@ -970,6 +987,9 @@ class TestPersonTool:
             network=["F"],
             current_company=None,
             connection_of="ACoAADdZSNYBiaacxEw6je-wVIKjGkKp-it0gD8",
+            page=1,
+            max_pages=1,
+            tool_timeout=ANY,
         )
 
     @pytest.mark.parametrize(
@@ -1033,6 +1053,9 @@ class TestPersonTool:
             network=["F"],
             current_company=None,
             connection_of=None,
+            page=1,
+            max_pages=1,
+            tool_timeout=ANY,
         )
 
     async def test_search_people_validation_error_surfaced_as_tool_error(
@@ -2722,7 +2745,9 @@ class TestSearchCompaniesTool:
         tool_fn = await get_tool_fn(mcp, "search_companies")
         result = await tool_fn("fintech", mock_context)
         assert "search_results" in result["sections"]
-        mock_extractor.search_companies.assert_awaited_once_with("fintech")
+        mock_extractor.search_companies.assert_awaited_once_with(
+            "fintech", page=1, max_pages=1, tool_timeout=ANY
+        )
 
     async def test_search_companies_error(self, mock_context, serve_extractor):
         from fastmcp.exceptions import ToolError
@@ -3324,7 +3349,15 @@ def test_a_list_argument_reads_the_same_as_its_json_string(
         search = AsyncMock(side_effect=_PageTouched(tool_name))
         with patch.object(tool_boundary.extractor, tool_name, search):
             outcome = await tool_boundary.call(tool_name, arguments)
-        return outcome, search.await_args
+        call = search.await_args
+        if call is None:
+            return outcome, None
+        # What is left of the tool timeout is read off the clock, so it differs
+        # between any two calls; it says nothing about how a list was encoded.
+        kwargs = dict(call.kwargs)
+        if "tool_timeout" in kwargs:
+            kwargs["tool_timeout"] = ANY
+        return outcome, (call.args, kwargs)
 
     async def check() -> None:
         for tool_name, valid, field in tool_boundary.cells("array"):
@@ -3334,3 +3367,152 @@ def test_a_list_argument_reads_the_same_as_its_json_string(
             assert native == encoded, (tool_name, field, values)
 
     asyncio.run(check())
+
+
+class TestInvitationTools:
+    """The two read-only invitation tools and their arguments."""
+
+    @pytest.mark.parametrize(
+        ("tool_name", "direction"),
+        [
+            ("get_received_invitations", "received"),
+            ("get_sent_invitations", "sent"),
+        ],
+    )
+    async def test_each_tool_reads_its_own_list(
+        self, mock_context, serve_extractor, tool_name, direction
+    ):
+        from linkedin_mcp_server.tools.invitation import register_invitation_tools
+
+        expected = {"url": "u", "sections": {}, "pagination": {"next_offset": None}}
+        mock_extractor = MagicMock()
+        mock_extractor.get_invitations = AsyncMock(return_value=expected)
+        mcp = FastMCP("test")
+        register_invitation_tools(mcp)
+        serve_extractor(mock_extractor)
+
+        tool_fn = await get_tool_fn(mcp, tool_name)
+        result = await tool_fn(mock_context, offset=20, limit=30)
+
+        assert result is expected
+        mock_extractor.get_invitations.assert_awaited_once_with(
+            direction, offset=20, limit=30
+        )
+
+    async def test_both_tools_are_published_read_only(self):
+        from linkedin_mcp_server.tools.invitation import register_invitation_tools
+
+        mcp = FastMCP("test")
+        register_invitation_tools(mcp)
+
+        for name in ("get_received_invitations", "get_sent_invitations"):
+            tool = await mcp.get_tool(name)
+            assert tool is not None
+            assert tool.annotations is not None
+            assert tool.annotations.read_only_hint is True
+            assert not tool.annotations.destructive_hint
+
+    async def test_the_limit_is_capped_in_the_schema(self):
+        from linkedin_mcp_server.tools.invitation import register_invitation_tools
+
+        mcp = FastMCP("test")
+        register_invitation_tools(mcp)
+
+        with pytest.raises(Exception, match="less than or equal to 100"):
+            await mcp.call_tool("get_sent_invitations", {"limit": 101})
+
+
+class TestPagingGuardAtTheTools:
+    """A walk the guard refuses costs LinkedIn nothing, and says how long to wait."""
+
+    @pytest.mark.parametrize(
+        ("module", "tool_name", "call"),
+        [
+            ("person", "search_people", lambda fn, ctx: fn("", ctx, network=["F"])),
+            ("company", "search_companies", lambda fn, ctx: fn("fintech", ctx)),
+            ("invitation", "get_received_invitations", lambda fn, ctx: fn(ctx)),
+            ("invitation", "get_sent_invitations", lambda fn, ctx: fn(ctx)),
+        ],
+    )
+    async def test_a_paused_guard_refuses_before_the_browser(
+        self, mock_context, serve_extractor, module, tool_name, call
+    ):
+        import importlib
+
+        from linkedin_mcp_server.core.pacing import paging_guard
+        from linkedin_mcp_server.error_handler import CodedToolError, ErrorCode
+
+        paging_guard().note_throttled(retry_after=1200)
+        ready = serve_extractor(MagicMock())
+        tools = importlib.import_module(f"linkedin_mcp_server.tools.{module}")
+        register = next(
+            getattr(tools, name) for name in dir(tools) if name.startswith("register_")
+        )
+        mcp = FastMCP("test")
+        register(mcp)
+
+        tool_fn = await get_tool_fn(mcp, tool_name)
+        with pytest.raises(CodedToolError) as refused:
+            await call(tool_fn, mock_context)
+
+        ready.assert_not_awaited()
+        assert refused.value.code is ErrorCode.RATE_LIMITED
+        assert refused.value.retry_after == 1200
+        assert "429/999" in str(refused.value)
+
+    async def test_a_halt_met_mid_walk_is_auth_required_and_starts_no_login(
+        self, mock_context, serve_extractor, monkeypatch
+    ):
+        from fastmcp.exceptions import ToolError
+
+        from linkedin_mcp_server import dependencies
+        from linkedin_mcp_server.core.pacing import PagingHaltedError
+        from linkedin_mcp_server.error_handler import CodedToolError, ErrorCode
+        from linkedin_mcp_server.tools.person import register_person_tools
+
+        login = AsyncMock()
+        monkeypatch.setattr(dependencies, "handle_auth_error", login)
+        mock_extractor = MagicMock()
+        mock_extractor.search_people = AsyncMock(
+            side_effect=PagingHaltedError("a checkpoint, CAPTCHA or sign-in wall")
+        )
+        mcp = FastMCP("test")
+        register_person_tools(mcp)
+        serve_extractor(mock_extractor)
+
+        tool_fn = await get_tool_fn(mcp, "search_people")
+        with pytest.raises(ToolError) as halted:
+            await tool_fn("", mock_context, network=["F"], max_pages=3)
+
+        login.assert_not_awaited()
+        assert isinstance(halted.value, CodedToolError)
+        assert halted.value.code is ErrorCode.AUTH_REQUIRED
+        assert "without retrying" in str(halted.value)
+
+    async def test_paging_arguments_reach_the_reader(
+        self, mock_context, serve_extractor
+    ):
+        from linkedin_mcp_server.tools.person import register_person_tools
+
+        mock_extractor = _make_mock_extractor({"url": "u", "sections": {}})
+        mcp = FastMCP("test")
+        register_person_tools(mcp)
+        serve_extractor(mock_extractor)
+
+        tool_fn = await get_tool_fn(mcp, "search_people")
+        await tool_fn("", mock_context, network=["F"], page=7, max_pages=4)
+
+        kwargs = mock_extractor.search_people.await_args.kwargs
+        assert (kwargs["page"], kwargs["max_pages"]) == (7, 4)
+        assert 0 < kwargs["tool_timeout"] <= 180
+
+    async def test_more_pages_than_the_ceiling_are_refused_by_the_schema(self):
+        from linkedin_mcp_server.tools.person import register_person_tools
+
+        mcp = FastMCP("test")
+        register_person_tools(mcp)
+
+        with pytest.raises(Exception, match="less than or equal to 5"):
+            await mcp.call_tool(
+                "search_people", {"keywords": "", "network": ["F"], "max_pages": 6}
+            )

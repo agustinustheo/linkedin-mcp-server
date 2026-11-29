@@ -16,6 +16,7 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import ToolResult
 from pydantic import ValidationError as PydanticValidationError
 
+from linkedin_mcp_server.core.pacing import PagingHaltedError, PagingRefusedError
 from linkedin_mcp_server.core.proxy_errors import (
     redact_proxy_credentials,
     redacted_copy,
@@ -439,6 +440,21 @@ def _shape_tool_error(exception: Exception, context: str = "") -> NoReturn:
             context=context,
             code=ErrorCode.AUTH_REQUIRED,
         )
+
+    # Ahead of the generic classes, and both diagnostics-free like
+    # AccountRestrictedError: they are the paging guard doing its job, and
+    # their message already says what LinkedIn refused and what to do.
+    elif isinstance(exception, PagingRefusedError):
+        logger.warning("Paging refused%s: %s", ctx, exception)
+        raise CodedToolError(
+            str(exception),
+            ErrorCode.RATE_LIMITED,
+            retry_after=exception.retry_after,
+        ) from exception
+
+    elif isinstance(exception, PagingHaltedError):
+        logger.warning("Paging halted%s: %s", ctx, exception)
+        raise CodedToolError(str(exception), ErrorCode.AUTH_REQUIRED) from exception
 
     elif isinstance(exception, RateLimitError):
         wait_time = getattr(exception, "suggested_wait_time", 300)

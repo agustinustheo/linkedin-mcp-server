@@ -1,0 +1,641 @@
+{
+  "call": {
+    "arguments": {
+      "direction": "received",
+      "limit": 50,
+      "offset": 0
+    },
+    "method": "get_invitations"
+  },
+  "events": [
+    {
+      "call": "get_invitations",
+      "callback_id": "callback-1",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "get_invitations",
+      "extra": {
+        "target_url": "https://www.linkedin.com/mynetwork/invitation-manager/received/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/mynetwork/invitation-manager/received/",
+      "requested_url": "https://www.linkedin.com/mynetwork/invitation-manager/received/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "get_invitations",
+      "description": "goto https://www.linkedin.com/mynetwork/invitation-manager/received/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "get_invitations",
+      "extra": {
+        "target_url": "https://www.linkedin.com/mynetwork/invitation-manager/received/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "get_invitations",
+      "callback_id": "callback-1",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "arg": null,
+      "call": "get_invitations",
+      "kind": "wait_for_function",
+      "operation": "invitation_card_ready",
+      "program_digest": "319a86fc374b",
+      "timeout_ms": 10000
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 3.894886007350806
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_scroll_last_card",
+      "program_digest": "f6dcc01d3029"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 3.051428952077117
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_scroll_last_card",
+      "program_digest": "f6dcc01d3029"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_scroll_last_card",
+      "program_digest": "f6dcc01d3029"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "boundary.rate_limit"
+    }
+  ],
+  "result": {
+    "pagination": {
+      "loaded": 16,
+      "next_offset": null,
+      "offset": 0,
+      "reason": "complete",
+      "returned": 16
+    },
+    "references": {
+      "invitations": [
+        {
+          "context": "received invitation",
+          "kind": "person",
+          "text": "Member 0",
+          "url": "/in/member-0/"
+        },
+        {
+          "context": "received invitation",
+          "kind": "person",
+          "text": "Member 1",
+          "url": "/in/member-1/"
+        },
+        {
+          "context": "received invitation",
+          "kind": "person",
+          "text": "Member 2",
+          "url": "/in/member-2/"
+        },
+        {
+          "context": "received invitation",
+          "kind": "person",
+          "text": "Member 3",
+          "url": "/in/member-3/"
+        },
+        {
+          "context": "received invitation",
+          "kind": "person",
+          "text": "Member 4",
+          "url": "/in/member-4/"
+        },
+        {
+          "context": "received invitation",
+          "kind": "person",
+          "text": "Member 5",
+          "url": "/in/member-5/"
+        },
+        {
+          "context": "received invitation",
+          "kind": "person",
+          "text": "Member 6",
+          "url": "/in/member-6/"
+        },
+        {
+          "context": "received invitation",
+          "kind": "person",
+          "text": "Member 7",
+          "url": "/in/member-7/"
+        },
+        {
+          "context": "received invitation",
+          "kind": "person",
+          "text": "Member 8",
+          "url": "/in/member-8/"
+        },
+        {
+          "context": "received invitation",
+          "kind": "person",
+          "text": "Member 9",
+          "url": "/in/member-9/"
+        },
+        {
+          "context": "received invitation",
+          "kind": "person",
+          "text": "Member 10",
+          "url": "/in/member-10/"
+        },
+        {
+          "context": "received invitation",
+          "kind": "person",
+          "text": "Member 11",
+          "url": "/in/member-11/"
+        },
+        {
+          "context": "received invitation",
+          "kind": "person",
+          "text": "Member 12",
+          "url": "/in/member-12/"
+        },
+        {
+          "context": "received invitation",
+          "kind": "person",
+          "text": "Member 13",
+          "url": "/in/member-13/"
+        },
+        {
+          "context": "received invitation",
+          "kind": "person",
+          "text": "Member 14",
+          "url": "/in/member-14/"
+        },
+        {
+          "context": "received invitation",
+          "kind": "person",
+          "text": "Member 15",
+          "url": "/in/member-15/"
+        }
+      ]
+    },
+    "section_names": [
+      "invitations"
+    ],
+    "sections": {
+      "invitations": "Member 0\nHeadline 0\nIgnore\nAccept\n\nMember 1\nHeadline 1\nIgnore\nAccept\n\nMember 2\nHeadline 2\nIgnore\nAccept\n\nMember 3\nHeadline 3\nIgnore\nAccept\n\nMember 4\nHeadline 4\nIgnore\nAccept\n\nMember 5\nHeadline 5\nIgnore\nAccept\n\nMember 6\nHeadline 6\nIgnore\nAccept\n\nMember 7\nHeadline 7\nIgnore\nAccept\n\nMember 8\nHeadline 8\nIgnore\nAccept\n\nMember 9\nHeadline 9\nIgnore\nAccept\n\nMember 10\nHeadline 10\nIgnore\nAccept\n\nMember 11\nHeadline 11\nIgnore\nAccept\n\nMember 12\nHeadline 12\nIgnore\nAccept\n\nMember 13\nHeadline 13\nIgnore\nAccept\n\nMember 14\nHeadline 14\nIgnore\nAccept\n\nMember 15\nHeadline 15\nIgnore\nAccept"
+    },
+    "url": "https://www.linkedin.com/mynetwork/invitation-manager/received/"
+  },
+  "scenario": "get_invitations__received",
+  "schema_version": 1
+}

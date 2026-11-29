@@ -12,11 +12,13 @@ from unittest.mock import patch
 import asyncio
 import inspect
 import json
+import random
 
 from patchright.async_api import Page
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from linkedin_mcp_server.callbacks import ProgressCallback
+from linkedin_mcp_server.core.pacing import PagingGuard, reset_paging_guard_for_testing
 from linkedin_mcp_server.linkedin import capture as capture_module
 from linkedin_mcp_server.linkedin import company as company_module
 from linkedin_mcp_server.linkedin import feed as feed_module
@@ -224,6 +226,11 @@ async def boundaries(
         patch.object(session_module.asyncio, "sleep", clock.sleep),
         patch.object(session_module.time, "monotonic", clock.monotonic),
     ):
+        # A fresh guard per scenario, on the scenario's clock and a seeded
+        # generator, so its gaps are recorded as sleeps and reproduce exactly.
+        reset_paging_guard_for_testing(
+            PagingGuard(clock=clock.monotonic, sleep=clock.sleep, rng=random.Random(0))
+        )
         yield
 
 
@@ -952,6 +959,115 @@ async def _single_capture_facade_scenario(method: str) -> dict[str, Any]:
     )
 
 
+# Everything a read may do, minus every way of acting on a page. A list that
+# shows Accept, Ignore and Withdraw beside each entry must not have a code path
+# that presses anything, and the recorder refuses any event outside this set.
+_READ_ONLY_ALLOWED = _COMMON_ALLOWED - {
+    "keyboard.press",
+    "keyboard.type",
+    "locator.click",
+    "mouse.move",
+    "mouse.wheel",
+}
+
+
+_LINKEDIN = "https://www.linkedin.com"
+
+
+def _people_page(first: int) -> dict[str, Any]:
+    """One scripted people-search page: ten results, each with one mutual."""
+    references: list[dict[str, str]] = []
+    lines: list[str] = []
+    for index in range(first, first + 10):
+        # Absolute, as the browser reports an anchor's href.
+        references.append(
+            {"href": f"{_LINKEDIN}/in/member-{index}/", "text": f"Member {index}"}
+        )
+        references.append(
+            {"href": f"{_LINKEDIN}/in/mutual-{index}/", "text": f"Mutual {index}"}
+        )
+        lines.append(f"Member {index} • 1st\nMutual {index} is a mutual connection")
+    return _root("\n\n".join(lines), references)
+
+
+async def _paged_people_search_scenario() -> dict[str, Any]:
+    """Pages 2 and 3 have results, page 4 is LinkedIn's no-results page."""
+    name = "search_people__paged_to_the_end"
+    recorder = TraceRecorder(name, _READ_ONLY_ALLOWED)
+    clock = FakeClock(recorder)
+    page = _page(recorder).script(
+        "evaluate:root_content",
+        _people_page(10),
+        _people_page(20),
+        _root("No results found\nTry shortening or rephrasing your search."),
+    )
+    extractor = _extractor(page)
+    arguments: dict[str, Any] = {
+        "keywords": "",
+        "network": ["F"],
+        "page": 2,
+        "max_pages": 5,
+    }
+    async with boundaries(recorder, clock):
+        with recorder.context("search_people"):
+            result = await extractor.search_people(**arguments)
+    page.assert_clean()
+    return recorder.trace(
+        {"method": "search_people", "arguments": arguments},
+        _complete_mapping_result(result, section_names=list(result["sections"])),
+    )
+
+
+def _invitation_cards(count: int, verb: str) -> list[dict[str, str]]:
+    return [
+        {
+            "key": f"/in/member-{index}/",
+            "text": f"Member {index}\nHeadline {index}\n{verb}",
+        }
+        for index in range(count)
+    ]
+
+
+async def _invitations_scenario(
+    direction: str, *, offset: int, limit: int, batches: list[int]
+) -> dict[str, Any]:
+    """One list read where each scroll renders the next entry of *batches*.
+
+    A batch that repeats the previous count is a scroll that loaded nothing;
+    the reader polls it out to the batch timeout before it gives up.
+    """
+    name = f"get_invitations__{direction}"
+    recorder = TraceRecorder(name, _READ_ONLY_ALLOWED)
+    clock = FakeClock(recorder)
+    verb = "Withdraw" if direction == "sent" else "Ignore\nAccept"
+    reads: list[Any] = [_invitation_cards(batches[0], verb)]
+    for before, after in zip(batches, batches[1:]):
+        if after > before:
+            reads.append(_invitation_cards(after, verb))
+        else:
+            # The first read after the scroll and every poll to the timeout.
+            reads.extend(_invitation_cards(after, verb) for _ in range(17))
+    page = (
+        _page(recorder)
+        .script("evaluate:invitation_cards", *reads)
+        .script("evaluate:invitation_scroll_last_card", *([True] * (len(batches) - 1)))
+    )
+    extractor = _extractor(page)
+    arguments: dict[str, Any] = {
+        "direction": direction,
+        "offset": offset,
+        "limit": limit,
+    }
+    async with boundaries(recorder, clock):
+        with recorder.context("get_invitations"):
+            result = await extractor.get_invitations(**arguments)
+    page.assert_clean()
+    return recorder.trace(
+        {"method": "get_invitations", "arguments": arguments},
+        _complete_mapping_result(result, section_names=list(result["sections"])),
+    )
+
+
 async def _single_capture_error_scenario() -> dict[str, Any]:
     recorder = TraceRecorder("read_job__capture_error", _COMMON_ALLOWED)
     clock = FakeClock(recorder)
@@ -1276,6 +1392,7 @@ TOOL_FACADE_METHODS = {
     "get_conversation",
     "get_easy_apply_form",
     "get_inbox",
+    "get_invitations",
     "get_job_apply_url",
     "get_my_profile",
     "get_saved_jobs",
@@ -1371,6 +1488,13 @@ async def build_policy_traces() -> dict[str, dict[str, Any]]:
         "search-people.json": await _single_capture_facade_scenario("search_people"),
         "search-companies.json": await _single_capture_facade_scenario(
             "search_companies"
+        ),
+        "search-people-paged.json": await _paged_people_search_scenario(),
+        "invitations-sent.json": await _invitations_scenario(
+            "sent", offset=5, limit=10, batches=[10, 20]
+        ),
+        "invitations-received-end.json": await _invitations_scenario(
+            "received", offset=0, limit=50, batches=[10, 16, 16, 16]
         ),
         "search-posts.json": await _single_capture_facade_scenario("search_posts"),
         "inbox.json": await _conversation_scenario("get_inbox"),

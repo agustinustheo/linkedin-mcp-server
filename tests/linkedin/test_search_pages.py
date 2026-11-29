@@ -1,0 +1,247 @@
+"""Paging a people or company search: cursor, stop reasons and safety stops."""
+
+from __future__ import annotations
+
+import random
+from typing import Any, cast
+from unittest.mock import AsyncMock
+
+import pytest
+
+from linkedin_mcp_server.core import throttle
+from linkedin_mcp_server.core.exceptions import AuthenticationError
+from linkedin_mcp_server.core.pacing import (
+    PagingGuard,
+    PagingHaltedError,
+    PagingRefusedError,
+)
+from linkedin_mcp_server.linkedin.capture import CaptureMode, SectionCapture
+from linkedin_mcp_server.linkedin.contracts import (
+    RATE_LIMITED_SECTION_TEXT,
+    ExtractedSection,
+)
+from linkedin_mcp_server.linkedin.link_metadata import PAGED_SEARCH_REFERENCE_CAP
+from linkedin_mcp_server.linkedin.search_pages import (
+    LINKEDIN_LAST_SEARCH_PAGE,
+    read_search_pages,
+    search_page_url,
+)
+
+BASE = "https://www.linkedin.com/search/results/people/?keywords=&network=%5B%22F%22%5D"
+PEOPLE = frozenset({"person"})
+
+
+def _page(first: int, count: int = 10) -> ExtractedSection:
+    refs: list[Any] = [
+        {"kind": "person", "url": f"/in/member-{i}/", "text": f"Member {i}"}
+        for i in range(first, first + count)
+    ]
+    return ExtractedSection(
+        text="\n".join(f"Member {i}" for i in range(first, first + count)),
+        references=refs,
+    )
+
+
+_NO_RESULTS = ExtractedSection(text="No results found", references=[])
+
+
+class _Capture:
+    def __init__(self, *pages: Any):
+        self.pages = list(pages)
+        self.urls: list[str] = []
+        self.plans: list[Any] = []
+
+    async def capture(self, url: str, *, section_name: str, plan: Any) -> Any:
+        self.urls.append(url)
+        self.plans.append(plan)
+        page = self.pages.pop(0)
+        if isinstance(page, BaseException):
+            raise page
+        if callable(page):
+            return page()
+        return page
+
+
+def _guard() -> PagingGuard:
+    async def no_pause(seconds: float) -> None:
+        return None
+
+    return PagingGuard(sleep=no_pause, rng=random.Random(1))
+
+
+async def _walk(capture: _Capture, **kwargs: Any) -> dict[str, Any]:
+    return await read_search_pages(
+        cast(SectionCapture, capture),
+        kwargs.pop("guard", None) or _guard(),
+        BASE,
+        result_kinds=PEOPLE,
+        **kwargs,
+    )
+
+
+def test_page_one_keeps_the_url_a_search_always_had():
+    assert search_page_url(BASE, 1) == BASE
+    assert search_page_url(BASE, 3) == BASE + "&page=3"
+    # An existing page parameter is replaced, never doubled.
+    assert search_page_url(BASE + "&page=2", 4) == BASE + "&page=4"
+
+
+async def test_one_page_by_default_with_a_cursor_to_the_next():
+    capture = _Capture(_page(0))
+
+    result = await _walk(capture)
+
+    assert capture.urls == [BASE]
+    assert result["pagination"] == {
+        "page": 1,
+        "pages_fetched": 1,
+        "next_page": 2,
+        "reason": "max_pages",
+    }
+
+
+async def test_the_cursor_walks_past_page_one_and_stops_at_the_end():
+    capture = _Capture(_page(10), _page(20), _NO_RESULTS)
+
+    result = await _walk(capture, page=2, max_pages=5)
+
+    assert capture.urls == [BASE + "&page=2", BASE + "&page=3", BASE + "&page=4"]
+    assert result["pagination"] == {
+        "page": 2,
+        "pages_fetched": 3,
+        "next_page": None,
+        "reason": "complete",
+    }
+    urls = [ref["url"] for ref in result["references"]["search_results"]]
+    assert urls == [f"/in/member-{i}/" for i in range(10, 30)]
+    # Two pages of results, and not the no-results notice from the third.
+    assert result["sections"]["search_results"].count("\n---\n") == 1
+    assert "No results found" not in result["sections"]["search_results"]
+
+
+async def test_every_page_keeps_all_its_result_links():
+    capture = _Capture(_page(0))
+
+    await _walk(capture)
+
+    assert capture.plans[0].mode is CaptureMode.SEARCH_RESULTS
+    assert capture.plans[0].reference_cap == PAGED_SEARCH_REFERENCE_CAP
+
+
+async def test_a_page_repeating_earlier_results_ends_the_walk():
+    capture = _Capture(_page(0), _page(0))
+
+    result = await _walk(capture, max_pages=5)
+
+    assert result["pagination"]["reason"] == "no_new_results"
+    assert result["pagination"]["next_page"] is None
+    assert len(result["references"]["search_results"]) == 10
+
+
+async def test_no_page_past_linkedins_hundredth_is_requested():
+    capture = _Capture()
+
+    result = await _walk(capture, page=LINKEDIN_LAST_SEARCH_PAGE + 1)
+
+    assert capture.urls == []
+    assert result["pagination"]["reason"] == "complete"
+    assert result["pagination"]["next_page"] is None
+
+
+async def test_a_429_stops_the_walk_keeps_what_was_read_and_pauses_paging():
+    guard = _guard()
+
+    def throttled_page() -> ExtractedSection:
+        # LinkedIn answered 429 to a request this page made.
+        throttle._record(
+            type(
+                "R",
+                (),
+                {
+                    "status": 429,
+                    "url": "https://www.linkedin.com/voyager/x",
+                    "headers": {},
+                    "request": None,
+                },
+            )()
+        )
+        return _page(10)
+
+    capture = _Capture(_page(0), throttled_page, _page(20))
+
+    result = await _walk(capture, max_pages=3, guard=guard)
+
+    assert len(capture.urls) == 2
+    assert result["pagination"]["reason"] == "throttled"
+    assert result["pagination"]["next_page"] == 2
+    assert result["section_errors"]["search_results"]["error_type"] == "rate_limit"
+    assert len(result["references"]["search_results"]) == 10
+    with pytest.raises(PagingRefusedError):
+        guard.preflight("page")
+
+
+async def test_a_chrome_only_page_counts_as_throttled():
+    guard = _guard()
+    capture = _Capture(ExtractedSection(text=RATE_LIMITED_SECTION_TEXT, references=[]))
+
+    result = await _walk(capture, guard=guard)
+
+    assert result["pagination"]["reason"] == "throttled"
+    with pytest.raises(PagingRefusedError):
+        guard.preflight("page")
+
+
+async def test_a_checkpoint_stops_at_once_halts_paging_and_reads_nothing_more():
+    guard = _guard()
+    capture = _Capture(_page(0), AuthenticationError("checkpoint"), _page(20))
+
+    with pytest.raises(PagingHaltedError):
+        await _walk(capture, max_pages=3, guard=guard)
+
+    assert len(capture.urls) == 2
+    with pytest.raises(PagingRefusedError) as refused:
+        await _walk(_Capture(_page(0)), guard=guard)
+    assert refused.value.retry_after > 23 * 3600
+
+
+async def test_the_walk_stops_before_a_page_the_tool_timeout_cannot_fit(monkeypatch):
+    # Start, first page's start, first page's end: a 30s page leaves no room
+    # in a 48s budget (80% of 60s) for a second one and its gap.
+    readings = [0.0, 0.0, 30.0]
+
+    def monotonic() -> float:
+        return readings.pop(0) if len(readings) > 1 else readings[0]
+
+    monkeypatch.setattr(
+        "linkedin_mcp_server.linkedin.search_pages.time.monotonic", monotonic
+    )
+    capture = _Capture(_page(0), _page(10), _page(20))
+
+    result = await _walk(capture, max_pages=3, tool_timeout=60.0)
+
+    assert result["pagination"]["reason"] == "time_budget"
+    assert result["pagination"]["next_page"] == 2
+    assert len(capture.urls) == 1
+
+
+async def test_an_unexpected_failure_reports_the_page_to_retry():
+    capture = _Capture(_page(0), RuntimeError("layout changed"))
+
+    result = await _walk(capture, max_pages=2)
+
+    assert result["pagination"]["reason"] == "error"
+    assert result["pagination"]["next_page"] == 2
+    assert "search_results" in result["section_errors"]
+    assert len(result["references"]["search_results"]) == 10
+
+
+async def test_every_page_load_goes_through_the_guard():
+    guard = _guard()
+    spy = AsyncMock(wraps=guard.before_load)
+    guard.before_load = spy
+    capture = _Capture(_page(0), _page(10), _page(20))
+
+    await _walk(capture, max_pages=3, guard=guard)
+
+    assert spy.await_count == 3
+    assert all(call.args == ("page",) for call in spy.await_args_list)

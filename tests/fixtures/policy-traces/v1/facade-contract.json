@@ -52,6 +52,10 @@
         "coroutine": true,
         "signature": "(self, limit: 'int' = 20) -> 'dict[str, Any]'"
       },
+      "get_invitations": {
+        "coroutine": true,
+        "signature": "(self, direction: 'InvitationDirection', *, offset: 'int' = 0, limit: 'int' = 50) -> 'dict[str, Any]'"
+      },
       "get_job_apply_url": {
         "coroutine": true,
         "signature": "(self, job_id: 'str') -> 'dict[str, Any]'"
@@ -90,7 +94,7 @@
       },
       "search_companies": {
         "coroutine": true,
-        "signature": "(self, keywords: 'str') -> 'dict[str, Any]'"
+        "signature": "(self, keywords: 'str', *, page: 'int' = 1, max_pages: 'int' = 1, tool_timeout: 'float | None' = None) -> 'dict[str, Any]'"
       },
       "search_conversations": {
         "coroutine": true,
@@ -102,7 +106,7 @@
       },
       "search_people": {
         "coroutine": true,
-        "signature": "(self, keywords: 'str', location: 'str | None' = None, network: 'list[str] | None' = None, current_company: 'str | None' = None, connection_of: 'str | None' = None) -> 'dict[str, Any]'"
+        "signature": "(self, keywords: 'str', location: 'str | None' = None, network: 'list[str] | None' = None, current_company: 'str | None' = None, connection_of: 'str | None' = None, *, page: 'int' = 1, max_pages: 'int' = 1, tool_timeout: 'float | None' = None) -> 'dict[str, Any]'"
       },
       "search_posts": {
         "coroutine": true,
@@ -123,6 +127,7 @@
       "get_conversation",
       "get_easy_apply_form",
       "get_inbox",
+      "get_invitations",
       "get_job_apply_url",
       "get_my_profile",
       "get_saved_jobs",
@@ -548,6 +553,32 @@
           "type": "object"
         }
       },
+      "get_received_invitations": {
+        "input": {
+          "additionalProperties": false,
+          "properties": {
+            "limit": {
+              "default": 50,
+              "description": "Invitations to return (1-100, default 50).",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "offset": {
+              "default": 0,
+              "description": "How many invitations to skip, usually the previous call's\npagination.next_offset (default 0).",
+              "maximum": 1000,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "output": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
       "get_saved_jobs": {
         "input": {
           "additionalProperties": false,
@@ -569,6 +600,32 @@
                 "archived"
               ],
               "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "output": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "get_sent_invitations": {
+        "input": {
+          "additionalProperties": false,
+          "properties": {
+            "limit": {
+              "default": 50,
+              "description": "Invitations to return (1-100, default 50).",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "offset": {
+              "default": 0,
+              "description": "How many invitations to skip, usually the previous call's\npagination.next_offset (default 0).",
+              "maximum": 1000,
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "type": "object"
@@ -644,6 +701,20 @@
             "keywords": {
               "description": "Search keywords (e.g., \"fintech\", \"anthropic\", \"electric vehicles\")",
               "type": "string"
+            },
+            "max_pages": {
+              "default": 1,
+              "description": "Consecutive pages to read in this call (1-5, default 1).",
+              "maximum": 5,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "page": {
+              "default": 1,
+              "description": "1-based results page to start at (1-100). Pass the previous\ncall's pagination.next_page to continue.",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
             }
           },
           "required": [
@@ -835,6 +906,13 @@
               "default": null,
               "description": "Optional location filter, as LinkedIn's numeric geo URN\nid (e.g., \"103644278\" for the United States). Plain-text place\nnames are silently ignored by LinkedIn and return unfiltered\nresults, so they are refused here. The id is the geoUrn value\nin the URL of a LinkedIn people search filtered to that place;\nwithout one, put the place in keywords instead."
             },
+            "max_pages": {
+              "default": 1,
+              "description": "Consecutive pages to read in this call (1-5, default 1).",
+              "maximum": 5,
+              "minimum": 1,
+              "type": "integer"
+            },
             "network": {
               "anyOf": [
                 {
@@ -849,6 +927,13 @@
               ],
               "default": null,
               "description": "Optional connection-degree filter. Each element is one of\n\"F\" (1st-degree), \"S\" (2nd-degree), \"O\" (3rd-degree and beyond).\nExample: [\"F\"] to only return 1st-degree connections. A single\ntoken (\"F\") or a comma-separated string (\"F,S\") is also\naccepted, for clients that cannot transmit an array."
+            },
+            "page": {
+              "default": 1,
+              "description": "1-based results page to start at (1-100; LinkedIn serves no\npage past the hundredth). Pass the previous call's\npagination.next_page to continue.",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
             }
           },
           "required": [

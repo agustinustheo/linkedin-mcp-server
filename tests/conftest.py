@@ -80,6 +80,18 @@ def reset_singletons():
     # next test's failure otherwise: the record is process state, and the
     # middleware that clears it per call runs in almost none of these tests.
     reset_throttle_record()
+    # The paging guard paces, budgets and halts across calls for the life of
+    # the process, so one test's page loads would pace or refuse the next.
+    # Pauses are instant here; a test that measures pacing builds its own.
+    from linkedin_mcp_server.core.pacing import (
+        PagingGuard,
+        reset_paging_guard_for_testing,
+    )
+
+    async def _no_pause(seconds: float) -> None:
+        return None
+
+    reset_paging_guard_for_testing(PagingGuard(sleep=_no_pause))
     # Every test that builds a server records a role, and the auth gates read it
     # from process state. Left standing, one OWNER would refuse logins in every
     # test after it, in a suite where most never mention a role.

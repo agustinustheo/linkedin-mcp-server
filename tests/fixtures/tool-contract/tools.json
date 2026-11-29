@@ -628,6 +628,47 @@
     "_meta": {
       "fastmcp": {
         "tags": [
+          "invitations",
+          "person"
+        ]
+      }
+    },
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
+    "description": "List the pending connection invitations you have received.\n\nRead-only: never accepts or ignores an invitation. Each entry has the\nsender's name, headline, mutual connections and note, when they wrote\none. The list loads in batches as it scrolls, paced several seconds\napart and capped per call and per hour to keep the account safe.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Invitations to return (1-100, default 50).",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "How many invitations to skip, usually the previous call's\npagination.next_offset (default 0).",
+          "maximum": 1000,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_received_invitations",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "title": "Get Received Invitations"
+  },
+  {
+    "_meta": {
+      "fastmcp": {
+        "tags": [
           "job"
         ]
       }
@@ -667,6 +708,47 @@
       "type": "object"
     },
     "title": "Get Saved Jobs"
+  },
+  {
+    "_meta": {
+      "fastmcp": {
+        "tags": [
+          "invitations",
+          "person"
+        ]
+      }
+    },
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
+    "description": "List the connection invitations you have sent that are still pending.\n\nRead-only: never withdraws or sends an invitation. Each entry has the\nrecipient's name, headline, when it was sent, and the note, when one\nwas written. The list loads in batches as it scrolls, paced several\nseconds apart and capped per call and per hour to keep the account\nsafe.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 50,
+          "description": "Invitations to return (1-100, default 50).",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "How many invitations to skip, usually the previous call's\npagination.next_offset (default 0).",
+          "maximum": 1000,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_sent_invitations",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "title": "Get Sent Invitations"
   },
   {
     "_meta": {
@@ -783,13 +865,27 @@
       "openWorldHint": true,
       "readOnlyHint": true
     },
-    "description": "Search for companies on LinkedIn.",
+    "description": "Search for companies on LinkedIn, one or more result pages at a time.\n\nResults come ten to a page; continue with page=pagination.next_page\nuntil next_page is null. Pages are paced and capped like search_people.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "keywords": {
           "description": "Search keywords (e.g., \"fintech\", \"anthropic\", \"electric vehicles\")",
           "type": "string"
+        },
+        "max_pages": {
+          "default": 1,
+          "description": "Consecutive pages to read in this call (1-5, default 1).",
+          "maximum": 5,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based results page to start at (1-100). Pass the previous\ncall's pagination.next_page to continue.",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
         }
       },
       "required": [
@@ -981,7 +1077,7 @@
       "openWorldHint": true,
       "readOnlyHint": true
     },
-    "description": "Search for people on LinkedIn.",
+    "description": "Search for people on LinkedIn, one or more result pages at a time.\n\nResults come ten to a page. To list every 1st-degree connection, call\nwith network=[\"F\"] and keywords=\"\", then call again with\npage=pagination.next_page until next_page is null. Pages are paced\nseveral seconds apart and capped per call and per hour to keep the\naccount safe; a refused call says how long to wait.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -1025,6 +1121,13 @@
           "default": null,
           "description": "Optional location filter, as LinkedIn's numeric geo URN\nid (e.g., \"103644278\" for the United States). Plain-text place\nnames are silently ignored by LinkedIn and return unfiltered\nresults, so they are refused here. The id is the geoUrn value\nin the URL of a LinkedIn people search filtered to that place;\nwithout one, put the place in keywords instead."
         },
+        "max_pages": {
+          "default": 1,
+          "description": "Consecutive pages to read in this call (1-5, default 1).",
+          "maximum": 5,
+          "minimum": 1,
+          "type": "integer"
+        },
         "network": {
           "anyOf": [
             {
@@ -1039,6 +1142,13 @@
           ],
           "default": null,
           "description": "Optional connection-degree filter. Each element is one of\n\"F\" (1st-degree), \"S\" (2nd-degree), \"O\" (3rd-degree and beyond).\nExample: [\"F\"] to only return 1st-degree connections. A single\ntoken (\"F\") or a comma-separated string (\"F,S\") is also\naccepted, for clients that cannot transmit an array."
+        },
+        "page": {
+          "default": 1,
+          "description": "1-based results page to start at (1-100; LinkedIn serves no\npage past the hundredth). Pass the previous call's\npagination.next_page to continue.",
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
         }
       },
       "required": [

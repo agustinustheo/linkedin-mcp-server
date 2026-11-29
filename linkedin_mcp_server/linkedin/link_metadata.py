@@ -101,6 +101,13 @@ _SECTION_CONTEXTS = {
 
 _DEFAULT_REFERENCE_CAP = 12
 _SEARCH_RESULTS_REFERENCE_CAP = 15
+# Per page of a people or company search. A people page holds ten results, and
+# each links up to two mutual connections right after it, so results and
+# mutuals interleave: measured on one live 1st-degree page, 20 distinct /in/
+# paths, and at the search cap above three of its ten results reached the
+# caller as text without a profile URL. Forty leaves room for two mutuals per
+# result on every page.
+PAGED_SEARCH_REFERENCE_CAP = 40
 _REFERENCE_CAPS = {
     "main_profile": 12,
     "about": 12,
@@ -181,11 +188,14 @@ def build_references(
     section_name: str,
     *,
     apply_cap: bool = True,
+    cap: int | None = None,
 ) -> list[Reference]:
-    """Filter and normalize raw DOM anchors into compact references."""
-    cap = (
-        _REFERENCE_CAPS.get(section_name, _DEFAULT_REFERENCE_CAP) if apply_cap else None
-    )
+    """Filter and normalize raw DOM anchors into compact references.
+
+    *cap*, when given, replaces the section's own cap.
+    """
+    if cap is None and apply_cap:
+        cap = _REFERENCE_CAPS.get(section_name, _DEFAULT_REFERENCE_CAP)
     normalized_references: list[Reference] = []
 
     for raw in raw_references:

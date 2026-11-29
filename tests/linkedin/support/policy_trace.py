@@ -674,6 +674,10 @@ def semantic_program_id(program: str) -> str:
     compact = " ".join(program.split())
     checks = (
         ("performance.timeOrigin", "document_origin"),
+        # Ahead of the generic profile-link marker, which all three contain.
+        ("const split = (container, own)", "invitation_cards"),
+        ("scrollIntoView({ block: 'end' })", "invitation_scroll_last_card"),
+        ('main a[href*="/company/"]', "invitation_card_ready"),
         ("element.ownerDocument.location.href", "owner_document_address"),
         ("MAX_HEADING_CONTAINERS", "root_content"),
         ("wheelLoadMain", "wheel_load_text_length"),

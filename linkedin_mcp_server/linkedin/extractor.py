@@ -18,6 +18,10 @@ from linkedin_mcp_server.linkedin.contracts import (
 )
 from linkedin_mcp_server.linkedin.conversations import ConversationReader
 from linkedin_mcp_server.linkedin.feed import FeedReader
+from linkedin_mcp_server.linkedin.invitations import (
+    InvitationDirection,
+    InvitationsReader,
+)
 from linkedin_mcp_server.linkedin.job_pages import JobPageReader
 from linkedin_mcp_server.linkedin.job_policy import JobsTrackerStage
 from linkedin_mcp_server.linkedin.jobs import JobReader
@@ -69,6 +73,7 @@ class LinkedInExtractor:
         self._conversations = ConversationReader(
             session, navigator, content, profile_page
         )
+        self._invitations = InvitationsReader(session, navigator)
 
     async def get_page_text(self) -> str:
         """Extract innerText from the main content area of the current page."""
@@ -214,19 +219,47 @@ class LinkedInExtractor:
         network: list[str] | None = None,
         current_company: str | None = None,
         connection_of: str | None = None,
+        *,
+        page: int = 1,
+        max_pages: int = 1,
+        tool_timeout: float | None = None,
     ) -> dict[str, Any]:
-        """Search for people and extract the results page."""
+        """Search for people and extract one or more results pages."""
         return await self._person.search_people(
             keywords,
             location=location,
             network=network,
             current_company=current_company,
             connection_of=connection_of,
+            page=page,
+            max_pages=max_pages,
+            tool_timeout=tool_timeout,
         )
 
-    async def search_companies(self, keywords: str) -> dict[str, Any]:
-        """Search for companies and extract the results page."""
-        return await self._company.search_companies(keywords)
+    async def search_companies(
+        self,
+        keywords: str,
+        *,
+        page: int = 1,
+        max_pages: int = 1,
+        tool_timeout: float | None = None,
+    ) -> dict[str, Any]:
+        """Search for companies and extract one or more results pages."""
+        return await self._company.search_companies(
+            keywords, page=page, max_pages=max_pages, tool_timeout=tool_timeout
+        )
+
+    async def get_invitations(
+        self,
+        direction: InvitationDirection,
+        *,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        """Read the received or sent invitation list without acting on it."""
+        return await self._invitations.list_invitations(
+            direction, offset=offset, limit=limit
+        )
 
     async def search_posts(
         self,

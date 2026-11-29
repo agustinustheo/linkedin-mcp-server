@@ -149,6 +149,8 @@ Optional additional keys:
 - `total: {count, exact}` (search_jobs only) — the result count LinkedIn advertises on the first page; `exact` is false for a lower bound such as "500+"
 - `promoted_job_ids: [id, ...]` (search_jobs only) — the subset of `job_ids` shown as promoted; present only when every page could be read, so an empty list means none were
 - `pagination: {pages_fetched, next_offset, reason}` (search_jobs only) — why paging stopped: `complete`, `max_pages`, `time_budget` or `no_new_ids`; `next_offset` is the `start` the next page would have used, and passing it back as `start` with the same arguments continues the search. Absent when a failure stopped the search, which `section_errors` then explains; a `filters_dropped` or `no_matching_jobs` entry is not a failure and keeps it
+- `pagination: {page, pages_fetched, next_page, reason}` (search_people and search_companies) — always present; `next_page` is the `page` the next call should pass, null once the results ran out; `reason` is `complete`, `no_new_results`, `max_pages`, `time_budget`, `throttled` or `error`
+- `pagination: {offset, returned, loaded, next_offset, reason}` (get_received_invitations and get_sent_invitations) — `next_offset` is the `offset` the next call should pass, null once the list ended; `reason` is `complete`, `limit`, `scroll_cap` or `throttled`. Their `references["invitations"]` holds one entry per invitation, in the order of the entries in `sections["invitations"]`, which are separated by one blank line and contain none
 - `references["feed"]` (get_feed only) — every entry is `kind: "feed_post"`; non-post anchors (sidebar profiles, employer logos) are filtered. URLs may carry either `/feed/update/<urn>/` (DOM-anchor-derived) or `/posts/<slug>` (SDUI-derived) form; both are valid LinkedIn permalinks. An entry paired with a rendered post carries that post's URN as `value` and may carry `text` (an excerpt of the post); a post whose own markup does not name exactly one post URN is not paired, rather than given a guessed URL. Cap is 50 entries, matching `get_feed`'s `num_posts` ceiling.
 - `references["search_results"]` (search_posts only) — DOM references first, then up to 50 `kind: "feed_post"` permalinks read from the page's JSON/document payload responses (`/feed/update/<urn>/` or `/posts/<slug>`, both valid). Captured permalinks are appended, not aligned to result order.
 - `apply: {type, url?}` (get_job_apply_url, which returns no `sections`) — `type` is `easy_apply`, `external`, `applied`, `closed` or `unknown`; `url` is the employer's application link as LinkedIn gives it, never opened, present for external postings
@@ -222,6 +224,10 @@ section LinkedIn rate-limits, `send_message` takes three, and
   `outcome_unknown` may still have sent one.
 - On a login challenge, a CAPTCHA, or a rate-limit page, stop all live checks
   for 24 hours.
+- Walks over several pages or scroll batches (paged searches, invitation
+  lists) go through `core/pacing.py`, which enforces randomized gaps, rolling
+  budgets, a cooldown after 429/999 and a 24-hour halt after a challenge,
+  across calls. Never bypass it for a new walk.
 
 ## Release Process
 
