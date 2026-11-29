@@ -706,11 +706,19 @@ class TestSearchCompanies:
 
         url = mock_extract.call_args.args[0]
         assert "/search/results/companies/" in url
-        assert mock_extract.call_args.args[1] == "search_results"
-        assert mock_extract.call_args.args[2].mode is CaptureMode.SEARCH_RESULTS
+        assert mock_extract.call_args.kwargs["section_name"] == "search_results"
+        assert mock_extract.call_args.kwargs["plan"].mode is CaptureMode.SEARCH_RESULTS
+        # A page that links no company is the end of the list: nothing to
+        # page on to, so the cursor is null.
         assert result == {
             "url": url,
             "sections": {"search_results": "Fintech Inc"},
+            "pagination": {
+                "page": 1,
+                "pages_fetched": 1,
+                "next_page": None,
+                "reason": "complete",
+            },
         }
 
     async def test_an_empty_result_omits_the_optional_keys(self, mock_page):

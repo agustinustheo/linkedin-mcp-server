@@ -79,6 +79,8 @@ class CapturePlan:
 
     mode: CaptureMode = CaptureMode.STANDARD
     max_scrolls: int | None = None
+    #: Replaces the section's reference cap for this capture when set.
+    reference_cap: int | None = None
 
 
 def capture_plan_for_url(url: str, max_scrolls: int | None = None) -> CapturePlan:
@@ -470,7 +472,9 @@ class SectionCapture:
             )
             return ExtractedSection(text=RATE_LIMITED_SECTION_TEXT, references=[])
         cleaned = filter_linkedin_noise_lines(truncated)
-        references = build_references(raw_result["references"], section_name)
+        references = build_references(
+            raw_result["references"], section_name, cap=plan.reference_cap
+        )
         if permalink_capture is not None:
             captured = await permalink_capture.collect()
             references = append_permalink_references(

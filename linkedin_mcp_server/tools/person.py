@@ -7,6 +7,7 @@ with configurable section selection.
 
 import json
 import logging
+import time
 from typing import Annotated, Any
 
 from fastmcp import Context, FastMCP
@@ -14,11 +15,17 @@ from pydantic import BeforeValidator, Field
 
 from linkedin_mcp_server.callbacks import MCPContextProgressCallback
 from linkedin_mcp_server.config.schema import DEFAULT_TOOL_TIMEOUT_SECONDS
+from linkedin_mcp_server.core.pacing import (
+    DEFAULT_SEARCH_PAGES,
+    MAX_SEARCH_PAGES_PER_CALL,
+    paging_guard,
+)
 from linkedin_mcp_server.dependencies import get_ready_extractor, tool_errors
 from linkedin_mcp_server.error_handler import CodedToolError, ErrorCode
 from linkedin_mcp_server.linkedin import parse_person_sections
 from linkedin_mcp_server.linkedin.contracts import FilterValidationError
 from linkedin_mcp_server.linkedin.identifiers import normalize_person_identifier
+from linkedin_mcp_server.linkedin.search_pages import LINKEDIN_LAST_SEARCH_PAGE
 from linkedin_mcp_server.linkedin.search_urls import build_people_search_url
 
 logger = logging.getLogger(__name__)
@@ -141,9 +148,19 @@ def register_person_tools(
         network: StrList | None = None,
         current_company: str | None = None,
         connection_of: str | None = None,
+        page: Annotated[int, Field(ge=1, le=LINKEDIN_LAST_SEARCH_PAGE)] = 1,
+        max_pages: Annotated[
+            int, Field(ge=1, le=MAX_SEARCH_PAGES_PER_CALL)
+        ] = DEFAULT_SEARCH_PAGES,
     ) -> dict[str, Any]:
         """
-        Search for people on LinkedIn.
+        Search for people on LinkedIn, one or more result pages at a time.
+
+        Results come ten to a page. To list every 1st-degree connection, call
+        with network=["F"] and keywords="", then call again with
+        page=pagination.next_page until next_page is null. Pages are paced
+        several seconds apart and capped per call and per hour to keep the
+        account safe; a refused call says how long to wait.
 
         Args:
             keywords: Search keywords (e.g., "software engineer", "recruiter at Google")
@@ -176,9 +193,20 @@ def register_person_tools(
                 drops the filter, without saying so, when the member is
                 3rd-degree or beyond (you share no connections): the result
                 is then your unfiltered network, not an empty list.
+            page: 1-based results page to start at (1-100; LinkedIn serves no
+                page past the hundredth). Pass the previous call's
+                pagination.next_page to continue.
+            max_pages: Consecutive pages to read in this call (1-5, default 1).
 
         Returns:
-            Dict with url, sections (name -> raw text), and optional references.
+            Dict with url, sections (search_results -> raw text, pages
+            separated by "---"), and optional references (profile URLs of the
+            results and of the mutual connections they name).
+            pagination ({page, pages_fetched, next_page, reason}) is always
+            present: next_page is the page to request next, or null once the
+            results ran out. reason is complete, no_new_results, max_pages,
+            time_budget, throttled (LinkedIn answered 429/999; wait before
+            continuing from next_page) or error (see section_errors).
             The LLM should parse the raw text to extract individual people and their profiles.
         """
         try:
@@ -195,15 +223,21 @@ def register_person_tools(
         except FilterValidationError as e:
             raise CodedToolError(str(e), ErrorCode.INVALID_ARGUMENT) from e
 
+        # Refused before the browser, like the filters above: a walk the
+        # guard will not allow must cost LinkedIn nothing at all.
+        paging_guard().preflight("page", count=1)
+        started = time.monotonic()
         extractor = await get_ready_extractor(ctx, tool_name="search_people")
         logger.info(
             "Searching people: keywords='%s', location='%s', network=%s, "
-            "current_company='%s', connection_of='%s'",
+            "current_company='%s', connection_of='%s', page=%d, max_pages=%d",
             keywords,
             location,
             network,
             current_company,
             connection_of,
+            page,
+            max_pages,
         )
 
         await ctx.report_progress(
@@ -217,6 +251,9 @@ def register_person_tools(
                 network=network,
                 current_company=current_company,
                 connection_of=connection_of,
+                page=page,
+                max_pages=max_pages,
+                tool_timeout=max(0.0, tool_timeout - (time.monotonic() - started)),
             )
         except FilterValidationError as e:
             # Validation messages carry actionable detail; surface

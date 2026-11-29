@@ -1,0 +1,183 @@
+{
+  "call": {
+    "arguments": {
+      "direction": "sent",
+      "limit": 10,
+      "offset": 5
+    },
+    "method": "get_invitations"
+  },
+  "events": [
+    {
+      "call": "get_invitations",
+      "callback_id": "callback-1",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "get_invitations",
+      "extra": {
+        "target_url": "https://www.linkedin.com/mynetwork/invitation-manager/sent/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/mynetwork/invitation-manager/sent/",
+      "requested_url": "https://www.linkedin.com/mynetwork/invitation-manager/sent/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "get_invitations",
+      "description": "goto https://www.linkedin.com/mynetwork/invitation-manager/sent/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "get_invitations",
+      "extra": {
+        "target_url": "https://www.linkedin.com/mynetwork/invitation-manager/sent/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "get_invitations",
+      "callback_id": "callback-1",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "arg": null,
+      "call": "get_invitations",
+      "kind": "wait_for_function",
+      "operation": "invitation_card_ready",
+      "program_digest": "319a86fc374b",
+      "timeout_ms": 10000
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 3.894886007350806
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_scroll_last_card",
+      "program_digest": "f6dcc01d3029"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "ef61b4af9f43"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "boundary.rate_limit"
+    }
+  ],
+  "result": {
+    "pagination": {
+      "loaded": 20,
+      "next_offset": 15,
+      "offset": 5,
+      "reason": "limit",
+      "returned": 10
+    },
+    "references": {
+      "invitations": [
+        {
+          "context": "sent invitation",
+          "kind": "person",
+          "text": "Member 5",
+          "url": "/in/member-5/"
+        },
+        {
+          "context": "sent invitation",
+          "kind": "person",
+          "text": "Member 6",
+          "url": "/in/member-6/"
+        },
+        {
+          "context": "sent invitation",
+          "kind": "person",
+          "text": "Member 7",
+          "url": "/in/member-7/"
+        },
+        {
+          "context": "sent invitation",
+          "kind": "person",
+          "text": "Member 8",
+          "url": "/in/member-8/"
+        },
+        {
+          "context": "sent invitation",
+          "kind": "person",
+          "text": "Member 9",
+          "url": "/in/member-9/"
+        },
+        {
+          "context": "sent invitation",
+          "kind": "person",
+          "text": "Member 10",
+          "url": "/in/member-10/"
+        },
+        {
+          "context": "sent invitation",
+          "kind": "person",
+          "text": "Member 11",
+          "url": "/in/member-11/"
+        },
+        {
+          "context": "sent invitation",
+          "kind": "person",
+          "text": "Member 12",
+          "url": "/in/member-12/"
+        },
+        {
+          "context": "sent invitation",
+          "kind": "person",
+          "text": "Member 13",
+          "url": "/in/member-13/"
+        },
+        {
+          "context": "sent invitation",
+          "kind": "person",
+          "text": "Member 14",
+          "url": "/in/member-14/"
+        }
+      ]
+    },
+    "section_names": [
+      "invitations"
+    ],
+    "sections": {
+      "invitations": "Member 5\nHeadline 5\nWithdraw\n\nMember 6\nHeadline 6\nWithdraw\n\nMember 7\nHeadline 7\nWithdraw\n\nMember 8\nHeadline 8\nWithdraw\n\nMember 9\nHeadline 9\nWithdraw\n\nMember 10\nHeadline 10\nWithdraw\n\nMember 11\nHeadline 11\nWithdraw\n\nMember 12\nHeadline 12\nWithdraw\n\nMember 13\nHeadline 13\nWithdraw\n\nMember 14\nHeadline 14\nWithdraw"
+    },
+    "url": "https://www.linkedin.com/mynetwork/invitation-manager/sent/"
+  },
+  "scenario": "get_invitations__sent",
+  "schema_version": 1
+}
