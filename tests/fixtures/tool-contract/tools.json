@@ -623,7 +623,7 @@
       "openWorldHint": true,
       "readOnlyHint": true
     },
-    "description": "List the pending connection invitations you have received.\n\nRead-only: never accepts or ignores an invitation. Each entry has the\nsender's name, headline, mutual connections and note, when they wrote\none. The list loads in batches as it scrolls, paced several seconds\napart and capped per call and per hour to keep the account safe.",
+    "description": "List the pending connection invitations you have received.\n\nRead-only: never accepts or ignores an invitation. Before acting on\nan entry with connect_with_person, note that it SENDS an invitation\nwhen none is pending from that member, so only use it on members this\nlist returned. Each entry has the\nsender's name, headline, mutual connections and note, when they wrote\none. The list loads in batches as it scrolls, paced several seconds\napart and capped per call and per hour to keep the account safe.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -636,7 +636,7 @@
         },
         "offset": {
           "default": 0,
-          "description": "How many invitations to skip, usually the previous call's\npagination.next_offset (default 0).",
+          "description": "How many invitations to skip, usually the previous call's\npagination.next_offset (default 0). Every call reloads the list\nfrom its top, so one call with a larger limit costs LinkedIn\nfar less than several chained offsets.",
           "maximum": 1000,
           "minimum": 0,
           "type": "integer"
@@ -721,7 +721,7 @@
         },
         "offset": {
           "default": 0,
-          "description": "How many invitations to skip, usually the previous call's\npagination.next_offset (default 0).",
+          "description": "How many invitations to skip, usually the previous call's\npagination.next_offset (default 0). Every call reloads the list\nfrom its top, so one call with a larger limit costs LinkedIn\nfar less than several chained offsets.",
           "maximum": 1000,
           "minimum": 0,
           "type": "integer"

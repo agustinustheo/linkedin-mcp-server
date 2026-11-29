@@ -18,16 +18,24 @@ from __future__ import annotations
 
 import logging
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from linkedin_mcp_server.core import throttle
-from linkedin_mcp_server.core.exceptions import LinkedInOperationError, RateLimitError
+from linkedin_mcp_server.core.destination import raise_if_off_linkedin
+from linkedin_mcp_server.core.exceptions import (
+    AccountRestrictedError,
+    LinkedInOperationError,
+    RateLimitError,
+)
 from linkedin_mcp_server.core.pacing import (
     MAX_SCROLLS_PER_CALL,
     SCROLL_GAP_SECONDS,
     PagingGuard,
+    PagingHaltedError,
     PagingRefusedError,
+    PageNotServedError,
     halt_on_barrier,
     paging_guard,
 )
@@ -249,10 +257,15 @@ class InvitationsReader:
             guard, self._navigator._navigate_to_page(url, allow_remember_me=False)
         )
         await self._guarded(guard, self._session.check_rate_limit())
+        self._raise_unless_on_the_list(direction)
         card_seen = True
         try:
-            await self._session.page.wait_for_function(
-                _HAS_CARD_JS, timeout=_FIRST_CARD_TIMEOUT_MS
+            await self._interrupted(
+                guard,
+                url,
+                self._session.page.wait_for_function(
+                    _HAS_CARD_JS, timeout=_FIRST_CARD_TIMEOUT_MS
+                ),
             )
         except PlaywrightTimeoutError:
             card_seen = False
@@ -262,7 +275,7 @@ class InvitationsReader:
         # list, and nothing would halt the next call.
         await self._guarded(guard, self._check_barriers(url))
 
-        cards = await self._read_cards()
+        cards = await self._interrupted(guard, url, self._read_cards())
         reason: str | None = None
         section_errors: dict[str, dict[str, Any]] = {}
         scrolls = 0
@@ -308,17 +321,33 @@ class InvitationsReader:
                 break
             scrolls += 1
             before = len(cards)
-            await self._session.run_on_linkedin(_SCROLL_LAST_CARD_JS)
-            # Merged, never replaced: a page that changed under the batch (a
-            # rate-limit page, a challenge) renders no cards, and replacing
-            # would throw away every card already read.
-            cards = _merge(cards, await self._await_batch(before))
             try:
+                await self._interrupted(
+                    guard, url, self._session.run_on_linkedin(_SCROLL_LAST_CARD_JS)
+                )
+                # Merged, never replaced: a page that changed under the batch
+                # (a rate-limit page, a challenge) renders no cards, and
+                # replacing would throw away every card already read.
+                cards = _merge(
+                    cards,
+                    await self._interrupted(guard, url, self._await_batch(before)),
+                )
                 await self._guarded(guard, self._check_barriers(url))
             except RateLimitError:
                 # The guard is already paused; return what was read.
                 section_errors["invitations"] = rate_limited_section_error()
                 reason = "throttled"
+                break
+            except (PagingHaltedError, AccountRestrictedError):
+                raise
+            except Exception as e:
+                # Not a refusal: a redirect off LinkedIn, a dropped page, a
+                # read that failed. Keep what was read and stop here.
+                section_errors["invitations"] = {
+                    "error_type": type(e).__name__,
+                    "error_message": str(e)[:300],
+                }
+                reason = "error"
                 break
             empty_batches = empty_batches + 1 if len(cards) <= before else 0
 
@@ -369,6 +398,38 @@ class InvitationsReader:
         if section_errors:
             result["section_errors"] = section_errors
         return result
+
+    def _raise_unless_on_the_list(self, direction: InvitationDirection) -> None:
+        """Refuse a landing that is not the requested invitation list.
+
+        LinkedIn can send a request for the list elsewhere (the feed, My
+        Network, an upsell). Every profile link there would otherwise be
+        read, and scrolled, as an invitation.
+        """
+        path = urlparse(self._session.page.url).path
+        expected = urlparse(INVITATION_MANAGER_URLS[direction]).path
+        if not path.startswith(expected):
+            raise PageNotServedError(
+                f"LinkedIn did not serve the {direction} invitation list "
+                f"(it landed on {path}). Nothing was read, and the cursor ends."
+            )
+
+    async def _interrupted(self, guard: PagingGuard, url: str, step: Any) -> Any:
+        """Await *step*; if it fails, first ask whether a challenge caused it.
+
+        A redirect landing mid-read destroys the context under the read, so
+        the read's own error says nothing about where the page went. A
+        challenge there is raised as one (halting the guard), an off-LinkedIn
+        landing as itself, and anything else as the original error.
+        """
+        try:
+            return await step
+        except (LinkedInOperationError, PlaywrightTimeoutError):
+            raise
+        except Exception:
+            raise_if_off_linkedin(self._session.page.url)
+            await self._guarded(guard, self._check_barriers(url))
+            raise
 
     async def _check_barriers(self, url: str) -> None:
         """Raise on a challenge route, a rate-limit page or a sign-in surface."""

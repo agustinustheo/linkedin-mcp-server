@@ -233,6 +233,10 @@ class SectionCapture:
         self._content = content
         self._detail_text = detail_text
         self._job_posting_text = job_posting_text
+        #: Where the last capture's navigation landed, read when its content
+        #: was; None until a capture has navigated. A page walk checks it
+        #: against the page it asked for.
+        self.last_landed_url: str | None = None
 
     async def extract_page(
         self,
@@ -254,6 +258,7 @@ class SectionCapture:
         plan: CapturePlan,
     ) -> ExtractedSection:
         """Navigate and capture a section according to an explicit plan."""
+        self.last_landed_url = None
         # Installed before any navigation and removed after every attempt: the
         # initial document response is part of what the listener must catch,
         # and the retry would otherwise leak the first registration.
@@ -351,10 +356,14 @@ class SectionCapture:
         else:
             await self._navigator._navigate_to_page(url)
         if CaptureMode.OVERLAY in plan.mode:
-            return await self._extract_overlay_content(url, section_name)
-        return await self._extract_loaded_section(
-            url, section_name, plan, permalink_capture=permalink_capture
-        )
+            result = await self._extract_overlay_content(url, section_name)
+        else:
+            result = await self._extract_loaded_section(
+                url, section_name, plan, permalink_capture=permalink_capture
+            )
+        landed = self._session.page.url
+        self.last_landed_url = landed if isinstance(landed, str) else None
+        return result
 
     async def _extract_loaded_section(
         self,
@@ -372,7 +381,11 @@ class SectionCapture:
         except PlaywrightTimeoutError:
             logger.debug("No <main> element found on %s", url)
 
-        await self._session.dismiss_modal()
+        if not plan.strict:
+            # A walk clicks nothing: the modal close presses the first visible
+            # Dismiss/Close button anywhere on the page, which on a results
+            # page can be an inline ad's, and <main> reads fine without it.
+            await self._session.dismiss_modal()
 
         if CaptureMode.ACTIVITY in plan.mode:
             try:

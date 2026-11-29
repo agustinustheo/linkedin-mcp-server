@@ -320,3 +320,85 @@ def test_the_longest_retry_after_of_the_call_wins_over_a_later_bare_refusal():
     with pytest.raises(PagingRefusedError) as refused:
         guard.preflight("page")
     assert refused.value.retry_after == 7200
+
+
+async def test_spent_budgets_survive_a_restart(tmp_path):
+    state = tmp_path / "paging-guard.json"
+    clock = _Clock()
+    first = PagingGuard(
+        clock=clock.monotonic,
+        sleep=clock.sleep,
+        wall=clock.monotonic,
+        state_path=lambda: state,
+    )
+    for _ in range(pacing.BUDGETS["page"][0][0]):
+        await first.before_load("page")
+
+    second = PagingGuard(
+        clock=clock.monotonic,
+        sleep=clock.sleep,
+        wall=clock.monotonic,
+        state_path=lambda: state,
+    )
+    with pytest.raises(PagingRefusedError, match="per hour"):
+        second.preflight("page")
+
+
+async def test_the_gap_since_the_last_load_survives_a_restart(tmp_path):
+    state = tmp_path / "paging-guard.json"
+    clock = _Clock()
+    first = PagingGuard(
+        clock=clock.monotonic,
+        sleep=clock.sleep,
+        wall=clock.monotonic,
+        state_path=lambda: state,
+    )
+    await first.before_load("page")
+
+    second = PagingGuard(
+        clock=clock.monotonic,
+        sleep=clock.sleep,
+        wall=clock.monotonic,
+        state_path=lambda: state,
+        rng=random.Random(1),
+    )
+    second.preflight("page")
+    await second.before_load("page")
+
+    assert clock.slept and PAGE_GAP_SECONDS[0] <= clock.slept[-1] <= PAGE_GAP_SECONDS[1]
+
+
+def test_deleting_the_state_file_unblocks_the_running_server(tmp_path):
+    state = tmp_path / "paging-guard.json"
+    guard = PagingGuard(state_path=lambda: state)
+    guard.note_barrier("a checkpoint")
+    with pytest.raises(PagingRefusedError):
+        guard.preflight("page")
+
+    state.unlink()
+
+    guard.preflight("page")
+
+
+def test_another_process_cannot_shorten_a_halt(tmp_path):
+    state = tmp_path / "paging-guard.json"
+    PagingGuard(state_path=lambda: state).note_barrier("a checkpoint")
+
+    # A second process that never saw the halt writes its own cooldown.
+    PagingGuard(state_path=lambda: state).note_throttled()
+
+    with pytest.raises(PagingRefusedError, match="a checkpoint"):
+        PagingGuard(state_path=lambda: state).preflight("page")
+
+
+async def test_the_pause_check_ignores_spent_budgets_but_not_a_halt():
+    clock = _Clock()
+    guard = _guard(clock)
+    for _ in range(pacing.BUDGETS["page"][0][0]):
+        await guard.before_load("page")
+
+    guard.check_pause()  # budgets are for walks; other tools still run
+
+    guard.note_barrier("a checkpoint")
+    with pytest.raises(PagingRefusedError):
+        guard.check_pause()

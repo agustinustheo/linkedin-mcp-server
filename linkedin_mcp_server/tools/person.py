@@ -209,6 +209,7 @@ def register_person_tools(
             results ran out. reason is complete, no_new_results, max_pages,
             time_budget, budget (the paging budget ran out; continue later),
             empty_page (the page rendered nothing; retry next_page later),
+            page_not_served (LinkedIn served another page; next_page is null),
             throttled (LinkedIn answered 429/999; wait before continuing from
             next_page) or error (see section_errors).
             The LLM should parse the raw text to extract individual people and their profiles.

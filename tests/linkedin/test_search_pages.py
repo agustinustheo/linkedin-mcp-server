@@ -54,14 +54,18 @@ _NO_RESULTS = ExtractedSection(text="No results found", references=[])
 
 
 class _Capture:
-    def __init__(self, *pages: Any):
+    def __init__(self, *pages: Any, landings: list[str] | None = None):
         self.pages = list(pages)
         self.urls: list[str] = []
         self.plans: list[Any] = []
+        #: Where each capture lands; by default where it was sent.
+        self.landings = list(landings or [])
+        self.last_landed_url: str | None = None
 
     async def capture(self, url: str, *, section_name: str, plan: Any) -> Any:
         self.urls.append(url)
         self.plans.append(plan)
+        self.last_landed_url = self.landings.pop(0) if self.landings else url
         page = self.pages.pop(0)
         if isinstance(page, BaseException):
             raise page
@@ -151,8 +155,12 @@ async def test_every_page_keeps_all_its_result_links(mock_page):
     session = PageSession(mock_page)
     navigator = PageNavigator(session)
     capture = SectionCapture(session, navigator, PageContentReader(session))
+
+    async def lands(url: str, **kwargs: Any) -> None:
+        mock_page.url = url
+
     with (
-        patch.object(navigator, "_navigate_to_page", AsyncMock()),
+        patch.object(navigator, "_navigate_to_page", AsyncMock(side_effect=lands)),
         patch("linkedin_mcp_server.linkedin.session.scroll_to_bottom", AsyncMock()),
         patch("linkedin_mcp_server.linkedin.session.detect_rate_limit", AsyncMock()),
         patch(
@@ -417,3 +425,47 @@ async def test_every_page_load_goes_through_the_guard():
 
     assert spy.await_count == 3
     assert all(call.args == ("page",) for call in spy.await_args_list)
+
+
+async def test_a_resumed_call_handed_page_one_again_stops_instead_of_advancing():
+    # LinkedIn dropped &page=4 and served page 1.
+    capture = _Capture(_page(0), landings=[BASE])
+
+    result = await _walk(capture, page=4)
+
+    assert result["pagination"]["reason"] == "page_not_served"
+    assert result["pagination"]["next_page"] is None
+    assert result["sections"] == {}
+    assert result["section_errors"]["search_results"]["error_type"] == "page_not_served"
+
+
+async def test_a_redirect_to_another_route_keeps_earlier_pages_and_stops():
+    capture = _Capture(
+        _page(0),
+        _page(10),
+        landings=[BASE, "https://www.linkedin.com/feed/"],
+    )
+
+    result = await _walk(capture, max_pages=3)
+
+    assert result["pagination"]["reason"] == "page_not_served"
+    assert len(result["references"]["search_results"]) == 10
+
+
+async def test_the_documented_loop_reads_every_page_exactly_once():
+    """Follow next_page until it is null, as the tool tells callers to."""
+    pages = {n: _page((n - 1) * 10) for n in range(1, 8)}
+    seen: list[str] = []
+    calls = 0
+    page: int | None = 1
+    while page is not None:
+        calls += 1
+        assert calls < 20
+        capture = _Capture(*[pages.get(n, _NO_RESULTS) for n in range(page, page + 3)])
+        result = await _walk(capture, page=page, max_pages=3)
+        seen += [
+            r["url"] for r in result.get("references", {}).get("search_results", [])
+        ]
+        page = result["pagination"]["next_page"]
+
+    assert seen == [f"/in/member-{i}/" for i in range(70)]

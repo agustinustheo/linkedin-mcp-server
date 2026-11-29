@@ -8,6 +8,7 @@ from typing import NoReturn
 
 from fastmcp import Context
 
+from linkedin_mcp_server.core.pacing import paging_guard
 from linkedin_mcp_server.bootstrap import (
     RuntimePolicy,
     current_login_generation,
@@ -251,6 +252,9 @@ async def get_ready_extractor(
 ) -> LinkedInExtractor:
     """Run bootstrap gating, then acquire an authenticated extractor."""
     try:
+        # First, ahead of bootstrap and login: a halt or cooldown that any
+        # call earned keeps every tool off LinkedIn, not only page walks.
+        paging_guard().check_pause()
         await ensure_tool_ready_or_raise(tool_name, ctx)
         browser = await get_or_create_browser()
         # Before the auth check, which reads only a flag the dead browser still

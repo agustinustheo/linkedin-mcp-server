@@ -73,11 +73,6 @@
       "timeout_ms": null
     },
     {
-      "call": "search_people",
-      "dismissed": false,
-      "kind": "boundary.modal"
-    },
-    {
       "arg": null,
       "call": "search_people",
       "kind": "wait_for_function",
@@ -180,11 +175,6 @@
       "timeout_ms": null
     },
     {
-      "call": "search_people",
-      "dismissed": false,
-      "kind": "boundary.modal"
-    },
-    {
       "arg": null,
       "call": "search_people",
       "kind": "wait_for_function",
@@ -285,11 +275,6 @@
       "selector": "main",
       "state": "visible",
       "timeout_ms": null
-    },
-    {
-      "call": "search_people",
-      "dismissed": false,
-      "kind": "boundary.modal"
     },
     {
       "arg": null,
