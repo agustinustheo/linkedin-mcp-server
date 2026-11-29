@@ -2400,3 +2400,57 @@ class TestStrictCapture:
 
         assert navigate.await_count == 2
         assert all(call.kwargs == {} for call in navigate.await_args_list)
+
+    async def test_a_challenge_landing_during_the_waits_is_raised_not_read(
+        self, mock_page
+    ):
+        mock_page.evaluate = AsyncMock(
+            return_value={"source": "root", "text": "Verify", "references": []}
+        )
+        capture = _capture(mock_page)
+        checks = AsyncMock(side_effect=[None, AuthenticationError("checkpoint")])
+        with (
+            patch.object(capture._navigator, "_navigate_to_page", AsyncMock()),
+            patch("linkedin_mcp_server.linkedin.session.detect_rate_limit", checks),
+            patch(
+                "linkedin_mcp_server.linkedin.session.scroll_to_bottom",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.handle_modal_close",
+                new_callable=AsyncMock,
+                return_value=False,
+            ),
+            pytest.raises(AuthenticationError),
+        ):
+            await capture.capture(
+                "https://www.linkedin.com/search/results/people/?keywords=",
+                "search_results",
+                CapturePlan(CaptureMode.SEARCH_RESULTS, strict=True),
+            )
+
+        assert checks.await_count == 2
+
+    async def test_a_read_crashed_by_a_challenge_redirect_raises_the_challenge(
+        self, mock_page
+    ):
+        capture = _capture(mock_page)
+        barrier = AsyncMock(side_effect=AuthenticationError("checkpoint"))
+        with (
+            patch.object(capture._navigator, "_navigate_to_page", AsyncMock()),
+            patch.object(capture._navigator, "_raise_if_auth_barrier", barrier),
+            patch.object(
+                capture,
+                "_extract_loaded_section",
+                AsyncMock(side_effect=RuntimeError("Execution context was destroyed")),
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.detect_rate_limit", AsyncMock()
+            ),
+            pytest.raises(AuthenticationError),
+        ):
+            await capture.capture(
+                "https://www.linkedin.com/search/results/people/?keywords=",
+                "search_results",
+                CapturePlan(CaptureMode.SEARCH_RESULTS, strict=True),
+            )

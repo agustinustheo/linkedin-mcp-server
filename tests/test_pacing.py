@@ -38,7 +38,13 @@ class _Clock:
 
 
 def _guard(clock: _Clock) -> PagingGuard:
-    return PagingGuard(clock=clock.monotonic, sleep=clock.sleep, rng=random.Random(7))
+    # The wall clock follows the fake one, so persisted deadlines agree.
+    return PagingGuard(
+        clock=clock.monotonic,
+        sleep=clock.sleep,
+        rng=random.Random(7),
+        wall=clock.monotonic,
+    )
 
 
 async def test_the_first_load_waits_for_nothing_and_the_next_waits_a_random_gap():
@@ -203,9 +209,114 @@ def test_a_rate_limit_page_pauses_and_keeps_its_own_error():
     assert refused.value.retry_after == THROTTLE_COOLDOWN_SECONDS
 
 
+def test_the_responses_own_retry_after_outlasts_a_shorter_page_wait():
+    from linkedin_mcp_server.core import throttle
+
+    throttle._record(
+        type(
+            "R",
+            (),
+            {
+                "status": 429,
+                "url": "https://www.linkedin.com/voyager/x",
+                "headers": {"retry-after": "7200"},
+                "request": None,
+            },
+        )()
+    )
+    guard = PagingGuard()
+
+    with pytest.raises(RateLimitError):
+        halt_on_barrier(guard, RateLimitError("slow down", suggested_wait_time=30))
+
+    with pytest.raises(PagingRefusedError) as refused:
+        guard.preflight("page")
+    assert refused.value.retry_after == 7200
+
+
 def test_any_other_error_passes_through_without_touching_the_guard():
     guard = PagingGuard()
 
     halt_on_barrier(guard, ValueError("not LinkedIn's refusal"))
 
     guard.preflight("page")
+
+
+def test_a_halt_survives_a_restart_and_reaches_another_process(tmp_path):
+    state = tmp_path / "paging-guard.json"
+    first = PagingGuard(state_path=lambda: state)
+
+    first.note_barrier("a checkpoint")
+
+    # A fresh guard is what a restarted or second server process starts with.
+    second = PagingGuard(state_path=lambda: state)
+    with pytest.raises(PagingRefusedError) as refused:
+        second.preflight("page")
+    assert "a checkpoint" in str(refused.value)
+    assert str(state) in str(refused.value)
+    assert refused.value.retry_after > BARRIER_HALT_SECONDS - 60
+    assert state.stat().st_mode & 0o777 == 0o600
+
+
+def test_a_cooldown_survives_a_restart(tmp_path):
+    state = tmp_path / "paging-guard.json"
+    PagingGuard(state_path=lambda: state).note_throttled()
+
+    with pytest.raises(PagingRefusedError):
+        PagingGuard(state_path=lambda: state).preflight("page")
+
+
+def test_deleting_the_state_file_is_the_override(tmp_path):
+    state = tmp_path / "paging-guard.json"
+    PagingGuard(state_path=lambda: state).note_barrier("a checkpoint")
+
+    state.unlink()
+
+    PagingGuard(state_path=lambda: state).preflight("page")
+
+
+def test_an_unreadable_state_file_is_ignored(tmp_path):
+    state = tmp_path / "paging-guard.json"
+    state.write_text("{not json")
+
+    PagingGuard(state_path=lambda: state).preflight("page")
+
+
+def test_a_chrome_only_page_without_a_429_pauses_briefly():
+    clock = _Clock()
+    guard = _guard(clock)
+
+    guard.note_throttled(evidence=False)
+
+    with pytest.raises(PagingRefusedError) as refused:
+        guard.preflight("page")
+    assert refused.value.retry_after == pacing.SOFT_COOLDOWN_SECONDS
+
+
+def test_the_longest_retry_after_of_the_call_wins_over_a_later_bare_refusal():
+    from linkedin_mcp_server.core import throttle
+
+    def refuse(headers: dict[str, str]) -> None:
+        throttle._record(
+            type(
+                "R",
+                (),
+                {
+                    "status": 429,
+                    "url": "https://www.linkedin.com/voyager/x",
+                    "headers": headers,
+                    "request": None,
+                },
+            )()
+        )
+
+    refuse({"retry-after": "7200"})
+    refuse({})
+    refuse({"retry-after": "60"})
+    guard = PagingGuard(state_path=lambda: None)
+
+    guard.note_throttled()
+
+    with pytest.raises(PagingRefusedError) as refused:
+        guard.preflight("page")
+    assert refused.value.retry_after == 7200

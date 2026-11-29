@@ -88,6 +88,15 @@
       "pause_time": 0.5
     },
     {
+      "call": "search_companies",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "search_companies",
+      "kind": "boundary.auth",
+      "result": null
+    },
+    {
       "arg": {
         "selectors": [
           "main"

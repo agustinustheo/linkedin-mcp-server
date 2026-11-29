@@ -67,6 +67,7 @@ class _Session:
 def _reader(session: _Session) -> tuple[InvitationsReader, AsyncMock]:
     navigator = MagicMock()
     navigator._navigate_to_page = AsyncMock()
+    navigator._raise_if_auth_barrier = AsyncMock()
     return (
         InvitationsReader(cast(PageSession, session), cast(PageNavigator, navigator)),
         navigator._navigate_to_page,
@@ -321,6 +322,83 @@ async def test_a_rate_limit_page_after_a_batch_keeps_the_cards_and_pauses():
     assert result["pagination"]["returned"] == 20
     with pytest.raises(PagingRefusedError):
         guard.preflight("page")
+
+
+async def test_a_rate_limit_page_that_renders_no_cards_keeps_the_cards_read():
+    guard = _guard()
+    session = _Session(_cards(10), [])
+    session.check_rate_limit.side_effect = [None, None, RateLimitError("slow down")]
+    reader, _ = _reader(session)
+
+    result = await reader.list_invitations("sent", limit=50, guard=guard)
+
+    assert result["pagination"]["reason"] == "throttled"
+    assert result["pagination"]["returned"] == 10
+    assert result["pagination"]["next_offset"] == 10
+
+
+async def test_a_time_budget_short_of_the_offset_ends_the_cursor():
+    session = _Session(_cards(10))
+    _growing(session)
+    reader, _ = _reader(session)
+    guard = PagingGuard(
+        clock=session.monotonic, sleep=session.delay, rng=random.Random(3)
+    )
+
+    result = await reader.list_invitations(
+        "sent", offset=100, limit=10, guard=guard, tool_timeout=20.0
+    )
+
+    assert result["pagination"]["reason"] == "depth_limit"
+    assert result["pagination"]["next_offset"] is None
+    assert result["section_errors"]["invitations"]["error_type"] == "depth_limit"
+
+
+async def test_a_sign_in_surface_without_a_challenge_route_halts():
+    """The title and markers count, not only the URL route."""
+    guard = _guard()
+    session = _Session(_cards(10))
+    navigator = MagicMock()
+    navigator._navigate_to_page = AsyncMock()
+    navigator._raise_if_auth_barrier = AsyncMock(
+        side_effect=AuthenticationError("sign-in")
+    )
+    reader = InvitationsReader(
+        cast(PageSession, session), cast(PageNavigator, navigator)
+    )
+
+    with pytest.raises(PagingHaltedError):
+        await reader.list_invitations("received", guard=guard)
+
+    assert session.scrolls == 0
+
+
+async def test_a_throttled_empty_list_keeps_its_throttle_error():
+    session = _Session([])
+    session.page.wait_for_function.side_effect = PlaywrightTimeoutError("none")
+
+    async def refused_wait(*args: Any, **kwargs: Any) -> None:
+        throttle._record(
+            type(
+                "R",
+                (),
+                {
+                    "status": 429,
+                    "url": "https://www.linkedin.com/x",
+                    "headers": {},
+                    "request": None,
+                },
+            )()
+        )
+        raise PlaywrightTimeoutError("none")
+
+    session.page.wait_for_function = refused_wait
+    reader, _ = _reader(session)
+
+    result = await reader.list_invitations("received", guard=_guard())
+
+    assert result["pagination"]["reason"] == "throttled"
+    assert result["section_errors"]["invitations"]["error_type"] == "rate_limit"
 
 
 async def test_a_list_where_no_card_ever_appeared_says_so():

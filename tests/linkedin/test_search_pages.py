@@ -9,8 +9,13 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from linkedin_mcp_server.core import throttle
-from linkedin_mcp_server.core.exceptions import AuthenticationError, RateLimitError
+from linkedin_mcp_server.core.exceptions import (
+    AuthenticationError,
+    OffLinkedInLandingError,
+    RateLimitError,
+)
 from linkedin_mcp_server.core.pacing import (
+    SOFT_COOLDOWN_SECONDS,
     LoadKind,
     PagingGuard,
     PagingHaltedError,
@@ -230,6 +235,47 @@ async def test_a_rate_limit_page_mid_walk_keeps_what_was_read_and_pauses():
     assert result["pagination"]["next_page"] == 2
     with pytest.raises(PagingRefusedError):
         guard.preflight("page")
+
+
+async def test_a_blank_page_mid_walk_is_an_error_not_the_end():
+    capture = _Capture(_page(0), ExtractedSection(text="", references=[]))
+
+    result = await _walk(capture, max_pages=3)
+
+    assert result["pagination"]["reason"] == "error"
+    assert result["pagination"]["next_page"] == 2
+    assert result["section_errors"]["search_results"]["error_type"] == "empty_page"
+
+
+async def test_a_redirect_off_linkedin_mid_walk_keeps_the_pages_read():
+    capture = _Capture(_page(0), OffLinkedInLandingError("https://portal.example/"))
+
+    result = await _walk(capture, max_pages=3)
+
+    assert result["pagination"]["reason"] == "error"
+    assert result["pagination"]["next_page"] == 2
+    assert len(result["references"]["search_results"]) == 10
+
+
+async def test_a_chrome_only_page_without_a_429_pauses_briefly():
+    guard = _guard()
+    capture = _Capture(ExtractedSection(text=RATE_LIMITED_SECTION_TEXT, references=[]))
+
+    await _walk(capture, guard=guard)
+
+    with pytest.raises(PagingRefusedError) as refused:
+        guard.preflight("page")
+    assert refused.value.retry_after <= SOFT_COOLDOWN_SECONDS
+
+
+async def test_a_first_page_that_rendered_nothing_keeps_the_cursor_on_it():
+    capture = _Capture(ExtractedSection(text="", references=[]))
+
+    result = await _walk(capture, page=4)
+
+    assert result["pagination"]["reason"] == "empty_page"
+    assert result["pagination"]["next_page"] == 4
+    assert result["sections"] == {}
 
 
 async def test_the_hundredth_page_ends_the_cursor():

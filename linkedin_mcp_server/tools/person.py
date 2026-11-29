@@ -160,9 +160,9 @@ def register_person_tools(
         with network=["F"] and keywords="", then call again with
         page=pagination.next_page until next_page is null. LinkedIn serves at
         most 100 pages (1,000 results) per search; narrow it with keywords,
-        location or current_company to reach the rest of a larger network. Pages are paced
-        several seconds apart and capped per call and per hour to keep the
-        account safe; a refused call says how long to wait.
+        location or current_company to reach the rest of a larger network.
+        Pages are paced several seconds apart and capped per call and per hour
+        to keep the account safe; a refused call says how long to wait.
 
         Args:
             keywords: Search keywords (e.g., "software engineer", "recruiter at Google")
@@ -208,6 +208,7 @@ def register_person_tools(
             present: next_page is the page to request next, or null once the
             results ran out. reason is complete, no_new_results, max_pages,
             time_budget, budget (the paging budget ran out; continue later),
+            empty_page (the page rendered nothing; retry next_page later),
             throttled (LinkedIn answered 429/999; wait before continuing from
             next_page) or error (see section_errors).
             The LLM should parse the raw text to extract individual people and their profiles.

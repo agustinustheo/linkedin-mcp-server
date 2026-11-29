@@ -19,22 +19,29 @@ that hold across calls for the life of the process:
   retried through: only a person can clear one, and a restart of the server is
   the operator's way of saying they have.
 
-The record is in memory on purpose. It is a brake on this process, not a
-ledger, and a restart is the one override that needs no configuration.
+Pacing and budgets are kept in memory, per process. The halt and the cooldown
+are also written to ``paging-guard.json`` in the auth root, one level above
+``USER_DATA_DIR``, so a crash restart or a second process on the same profile
+honours them too. Deleting that file is the operator's override, once a person
+has cleared the challenge on linkedin.com.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 import math
 import random
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Literal
 
+from . import throttle
 from .exceptions import (
     AccountRestrictedError,
     AuthenticationError,
@@ -67,6 +74,10 @@ BUDGETS: dict[LoadKind, tuple[tuple[int, float], ...]] = {
 }
 
 THROTTLE_COOLDOWN_SECONDS = 15 * 60
+#: A page that rendered only LinkedIn's chrome with no 429/999 recorded is
+#: probably throttling but may be a slow render: a shorter pause, no retry.
+SOFT_COOLDOWN_SECONDS = 2 * 60
+STATE_FILE_NAME = "paging-guard.json"
 #: Matches the repository's own live-check rule: on a login challenge, a
 #: CAPTCHA or a rate-limit page, stop for 24 hours.
 BARRIER_HALT_SECONDS = 24 * 3600
@@ -119,6 +130,23 @@ def halt_on_barrier(guard: PagingGuard, exc: BaseException) -> None:
         raise exc
 
 
+def _default_state_path() -> Path | None:
+    """``paging-guard.json`` in the configured auth root, or None without one."""
+    try:
+        # Lazy: the auth root comes from configuration, and the session-state
+        # module is heavier than anything else this leaf module loads.
+        from linkedin_mcp_server.session_state import auth_root_dir
+
+        return auth_root_dir() / STATE_FILE_NAME
+    except Exception:
+        logger.debug("No auth root for the paging guard state", exc_info=True)
+        return None
+
+
+def _no_state_path() -> Path | None:
+    return None
+
+
 async def _sleep(seconds: float) -> None:
     # Looked up per call rather than bound at import, so a test or trace that
     # replaces asyncio.sleep sees the guard's pauses too.
@@ -132,6 +160,9 @@ class PagingGuard:
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], Awaitable[None]] = _sleep
     rng: random.Random = field(default_factory=random.SystemRandom)
+    #: Where the halt and cooldown persist; returns None to keep them in memory.
+    state_path: Callable[[], Path | None] = _default_state_path
+    wall: Callable[[], float] = time.time
     _loads: dict[LoadKind, deque[float]] = field(
         default_factory=lambda: {"page": deque(), "scroll": deque()}
     )
@@ -147,12 +178,14 @@ class PagingGuard:
             PagingRefusedError: While halted, cooling down, or when *count*
                 more loads of *kind* would exceed a rolling budget.
         """
+        self._load_state()
         now = self.clock()
         if now < self._halted_until:
             raise PagingRefusedError(
                 f"Paging is halted because LinkedIn showed {self._halt_reason}. "
                 "Nothing will page until a person has opened LinkedIn in a "
-                "browser and cleared it, and the server has been restarted.",
+                "browser and cleared it, and then deleted "
+                f"{self._state_label()} (or until the halt expires).",
                 retry_after=math.ceil(self._halted_until - now),
             )
         if now < self._cooldown_until:
@@ -192,17 +225,75 @@ class PagingGuard:
         self._last_load = now
         self._loads[kind].append(now)
 
-    def note_throttled(self, retry_after: int | None = None) -> None:
-        """Back off after LinkedIn answered 429 or 999."""
-        seconds = max(THROTTLE_COOLDOWN_SECONDS, retry_after or 0)
+    def note_throttled(
+        self, retry_after: int | None = None, *, evidence: bool = True
+    ) -> None:
+        """Back off after LinkedIn answered 429 or 999.
+
+        The longest of the floor, *retry_after* and the ``Retry-After`` the
+        refused response itself carried during this call, so a rate-limit
+        page whose own wait is shorter cannot shorten LinkedIn's.
+        """
+        floor = THROTTLE_COOLDOWN_SECONDS if evidence else SOFT_COOLDOWN_SECONDS
+        seconds = max(floor, retry_after or 0, throttle.throttled_retry_after() or 0)
         self._cooldown_until = max(self._cooldown_until, self.clock() + seconds)
+        self._save_state()
         logger.warning("Paging paused for %ds after LinkedIn throttled", seconds)
 
     def note_barrier(self, reason: str) -> None:
         """Halt every walk after a checkpoint, CAPTCHA, sign-in wall or restriction."""
         self._halted_until = self.clock() + BARRIER_HALT_SECONDS
         self._halt_reason = reason
+        self._save_state()
         logger.warning("Paging halted for %ds: %s", BARRIER_HALT_SECONDS, reason)
+
+    def _state_label(self) -> str:
+        path = self.state_path()
+        return str(path) if path is not None else "nothing (restart the server)"
+
+    def _save_state(self) -> None:
+        """Persist the halt and cooldown as wall-clock deadlines. Never raises."""
+        path = self.state_path()
+        if path is None:
+            return
+        offset = self.wall() - self.clock()
+        state = {
+            "halted_until": self._halted_until + offset if self._halt_reason else 0,
+            "halt_reason": self._halt_reason,
+            "cooldown_until": self._cooldown_until + offset,
+        }
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as handle:
+                json.dump(state, handle)
+        except OSError:
+            logger.warning("Could not persist the paging guard state", exc_info=True)
+
+    def _load_state(self) -> None:
+        """Adopt a persisted halt or cooldown that outlasts this process's own."""
+        path = self.state_path()
+        if path is None:
+            return
+        try:
+            state = json.loads(path.read_text())
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError):
+            logger.warning("Ignoring an unreadable paging guard state at %s", path)
+            return
+        if not isinstance(state, dict):
+            return
+        offset = self.clock() - self.wall()
+        try:
+            halted = float(state.get("halted_until") or 0) + offset
+            cooldown = float(state.get("cooldown_until") or 0) + offset
+        except (TypeError, ValueError):
+            return
+        if halted > self._halted_until:
+            self._halted_until = halted
+            self._halt_reason = str(state.get("halt_reason") or "a challenge")
+        self._cooldown_until = max(self._cooldown_until, cooldown)
 
     def _recent(self, kind: LoadKind, window: float, now: float) -> int:
         loads = self._loads[kind]
