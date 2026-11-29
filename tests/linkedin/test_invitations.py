@@ -85,7 +85,10 @@ async def test_one_navigation_then_scrolls_until_the_window_is_filled():
 
     result = await reader.list_invitations("sent", offset=12, limit=10, guard=_guard())
 
-    navigate.assert_awaited_once_with(INVITATION_MANAGER_URLS["sent"])
+    # The saved-account chooser is refused, never clicked through.
+    navigate.assert_awaited_once_with(
+        INVITATION_MANAGER_URLS["sent"], allow_remember_me=False
+    )
     assert session.scrolls == 2
     assert [r["url"] for r in result["references"]["invitations"]] == [
         f"/in/m-{i}/" for i in range(12, 22)
@@ -121,19 +124,57 @@ async def test_an_offset_past_the_end_returns_nothing_and_no_cursor():
     assert result["pagination"]["next_offset"] is None
 
 
-async def test_the_batch_ceiling_stops_a_deep_read_with_a_cursor():
+def _growing(session: _Session) -> None:
     grown = iter(range(20, 10_000, 10))
-    session = _Session(_cards(10))
     session.scroll_effect = lambda: session.reads.append(_cards(next(grown)))
+
+
+async def test_the_batch_ceiling_stops_with_a_cursor_that_can_advance():
+    session = _Session(_cards(10))
+    _growing(session)
+    reader, _ = _reader(session)
+
+    result = await reader.list_invitations(
+        "sent", offset=250, limit=100, guard=_guard()
+    )
+
+    assert session.scrolls == MAX_SCROLLS_PER_CALL
+    assert result["pagination"]["reason"] == "scroll_cap"
+    loaded = result["pagination"]["loaded"]
+    assert result["pagination"]["next_offset"] == loaded > 250
+
+
+async def test_an_offset_beyond_one_calls_reach_ends_the_cursor_instead_of_repeating():
+    session = _Session(_cards(10))
+    _growing(session)
     reader, _ = _reader(session)
 
     result = await reader.list_invitations(
         "sent", offset=900, limit=100, guard=_guard()
     )
 
-    assert session.scrolls == MAX_SCROLLS_PER_CALL
-    assert result["pagination"]["reason"] == "scroll_cap"
-    assert result["pagination"]["next_offset"] == 900
+    assert result["pagination"]["reason"] == "depth_limit"
+    assert result["pagination"]["next_offset"] is None
+    assert result["section_errors"]["invitations"]["error_type"] == "depth_limit"
+
+
+async def test_the_walk_stops_before_a_batch_the_tool_timeout_cannot_fit():
+    session = _Session(_cards(10))
+    _growing(session)
+    reader, _ = _reader(session)
+
+    # The guard's pauses run on the session's clock, as they do for real.
+    guard = PagingGuard(
+        clock=session.monotonic, sleep=session.delay, rng=random.Random(3)
+    )
+
+    result = await reader.list_invitations(
+        "sent", limit=100, guard=guard, tool_timeout=30.0
+    )
+
+    assert result["pagination"]["reason"] == "time_budget"
+    assert result["pagination"]["next_offset"] == result["pagination"]["returned"]
+    assert session.now <= 30.0
 
 
 async def test_a_429_during_a_batch_stops_and_pauses_paging():
@@ -184,7 +225,11 @@ async def test_a_checkpoint_on_arrival_halts_and_reads_nothing():
 async def test_a_checkpoint_after_a_batch_stops_the_walk_there():
     guard = _guard()
     session = _Session(_cards(10), _cards(20), _cards(30))
-    session.check_rate_limit.side_effect = [None, AuthenticationError("challenge")]
+    session.check_rate_limit.side_effect = [
+        None,
+        None,
+        AuthenticationError("challenge"),
+    ]
     reader, _ = _reader(session)
 
     with pytest.raises(PagingHaltedError):
@@ -202,6 +247,49 @@ async def test_an_empty_list_is_read_once_and_never_scrolled():
 
     assert session.scrolls == 0
     assert result["pagination"]["reason"] == "complete"
+
+
+async def test_a_challenge_landing_during_the_first_wait_halts_instead_of_reading_empty():
+    guard = _guard()
+    session = _Session([])
+    session.page.wait_for_function.side_effect = PlaywrightTimeoutError("none")
+    # Clean on arrival; the redirect lands while the reader waits for cards.
+    session.check_rate_limit.side_effect = [None, AuthenticationError("checkpoint")]
+    reader, _ = _reader(session)
+
+    with pytest.raises(PagingHaltedError):
+        await reader.list_invitations("received", guard=guard)
+
+    with pytest.raises(PagingRefusedError):
+        guard.preflight("page")
+
+
+async def test_linkedins_retry_after_sets_the_cooldown():
+    guard = _guard()
+    session = _Session(_cards(10), _cards(20))
+
+    def throttled() -> None:
+        throttle._record(
+            type(
+                "R",
+                (),
+                {
+                    "status": 429,
+                    "url": "https://www.linkedin.com/flagship-web/x",
+                    "headers": {"retry-after": "7200"},
+                    "request": None,
+                },
+            )()
+        )
+
+    session.scroll_effect = throttled
+    reader, _ = _reader(session)
+
+    await reader.list_invitations("sent", limit=50, guard=guard)
+
+    with pytest.raises(PagingRefusedError) as refused:
+        guard.preflight("page")
+    assert refused.value.retry_after == 7200
 
 
 def test_entry_text_has_no_blank_line_to_split_on():
