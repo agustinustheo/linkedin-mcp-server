@@ -53,6 +53,10 @@ class ThrottleHit:
 
 
 _latest: ThrottleHit | None = None
+#: The longest Retry-After any refusal carried during this call. Kept apart
+#: from `_latest`, whose own header may be absent when another refusal with
+#: one arrived first.
+_longest_retry_after: int | None = None
 _statuses: set[int] = set()
 _count: int = 0
 _watched: WeakSet[Any] = WeakSet()
@@ -102,10 +106,11 @@ def browser_call_record() -> Generator[None]:
 
 def reset_throttle_record() -> None:
     """Forget the previous call's evidence."""
-    global _call, _count, _latest
+    global _call, _count, _latest, _longest_retry_after
     _call += 1
     _count = 0
     _latest = None
+    _longest_retry_after = None
     _statuses.clear()
 
 
@@ -115,9 +120,8 @@ def throttled_count() -> int:
 
 
 def throttled_retry_after() -> int | None:
-    """The ``Retry-After`` LinkedIn last sent with a refusal during this call."""
-    last = _latest
-    return last.retry_after if last is not None else None
+    """The longest ``Retry-After`` LinkedIn sent with a refusal this call."""
+    return _longest_retry_after
 
 
 def throttle_evidence() -> str | None:
@@ -195,7 +199,7 @@ def _sent_before_this_call(response: Any) -> bool:
 
 def _record(response: Any) -> None:
     """Note one response. Registered on the page; never raises into Playwright."""
-    global _count, _latest
+    global _count, _latest, _longest_retry_after
 
     try:
         status = int(response.status)
@@ -213,4 +217,6 @@ def _record(response: Any) -> None:
 
     _count += 1
     _latest = hit
+    if hit.retry_after is not None:
+        _longest_retry_after = max(_longest_retry_after or 0, hit.retry_after)
     _statuses.add(status)

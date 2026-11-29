@@ -93,6 +93,15 @@
       "pause_time": 0.5
     },
     {
+      "call": "search_people",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "search_people",
+      "kind": "boundary.auth",
+      "result": null
+    },
+    {
       "arg": {
         "selectors": [
           "main"
@@ -191,6 +200,15 @@
       "pause_time": 0.5
     },
     {
+      "call": "search_people",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "search_people",
+      "kind": "boundary.auth",
+      "result": null
+    },
+    {
       "arg": {
         "selectors": [
           "main"
@@ -287,6 +305,15 @@
       "kind": "boundary.scroll_body",
       "max_scrolls": 5,
       "pause_time": 0.5
+    },
+    {
+      "call": "search_people",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "search_people",
+      "kind": "boundary.auth",
+      "result": null
     },
     {
       "arg": {

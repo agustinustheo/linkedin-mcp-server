@@ -229,7 +229,14 @@ async def boundaries(
         # A fresh guard per scenario, on the scenario's clock and a seeded
         # generator, so its gaps are recorded as sleeps and reproduce exactly.
         reset_paging_guard_for_testing(
-            PagingGuard(clock=clock.monotonic, sleep=clock.sleep, rng=random.Random(0))
+            PagingGuard(
+                clock=clock.monotonic,
+                sleep=clock.sleep,
+                rng=random.Random(0),
+                # Never the real auth root: the trace checker runs outside
+                # pytest, where nothing isolates USER_DATA_DIR.
+                state_path=lambda: None,
+            )
         )
         yield
 
