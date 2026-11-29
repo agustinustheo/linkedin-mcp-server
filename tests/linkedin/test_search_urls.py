@@ -173,6 +173,69 @@ class TestBuildContentSearchUrlContentType:
         assert "documents" in str(error.value)
 
 
+class TestBuildContentSearchUrlSort:
+    @pytest.mark.parametrize(
+        ("sort_by", "token"),
+        [
+            ("date", "date_posted"),
+            ("relevance", "relevance"),
+            (" date ", "date_posted"),
+        ],
+    )
+    def test_sort_uses_the_content_json_facet_not_the_jobs_sort_code(
+        self, sort_by, token
+    ):
+        query = parse_qs(
+            urlparse(build_content_search_url("SRE", sort_by=sort_by)).query
+        )
+        assert query == {
+            "keywords": ["SRE"],
+            "origin": ["FACETED_SEARCH"],
+            "sortBy": [f'["{token}"]'],
+        }
+
+    @pytest.mark.parametrize("sort_by", [None, "", " \t\n"])
+    def test_absent_sort_preserves_the_legacy_url_byte_for_byte(self, sort_by):
+        assert build_content_search_url(
+            "C++", "past-week", "documents", sort_by=sort_by
+        ) == (
+            f"{CONTENT}keywords=C%2B%2B&origin=FACETED_SEARCH"
+            "&datePosted=%5B%22past-week%22%5D&contentType=%5B%22documents%22%5D"
+        )
+
+    def test_sort_combines_with_escaped_keywords_and_existing_positional_filters(self):
+        query = parse_qs(
+            urlparse(
+                build_content_search_url(
+                    "C++ & SRE=freelance à Paris", "past_week", "images", "date"
+                )
+            ).query
+        )
+        assert query == {
+            "keywords": ["C++ & SRE=freelance à Paris"],
+            "origin": ["FACETED_SEARCH"],
+            "datePosted": ['["past-week"]'],
+            "contentType": ['["photos"]'],
+            "sortBy": ['["date_posted"]'],
+        }
+
+    @pytest.mark.parametrize(
+        "sort_by",
+        [
+            "latest",
+            "date_posted",
+            "DD",
+            "R",
+            "DATE",
+            " date posted ",
+            '["date_posted"]',
+        ],
+    )
+    def test_unknown_nonblank_sort_is_refused(self, sort_by):
+        with pytest.raises(FilterValidationError, match="Invalid sort_by"):
+            build_content_search_url("SRE", sort_by=sort_by)
+
+
 class TestBuildJobSearchUrl:
     def test_keywords_only(self):
         assert build_job_search_url("python developer") == (
@@ -193,7 +256,7 @@ class TestBuildJobSearchUrl:
             sort_by="date",
         ) == (
             f"{JOBS}keywords=python&location=Berlin&f_TPR=r604800&f_JT=F"
-            "&f_E=2,4&f_WT=2&f_EA=true&sortBy=DD"
+            "&f_E=2,4&f_WT=2&f_AL=true&sortBy=DD"
         )
 
     @pytest.mark.parametrize("keywords,encoded", ENCODED_KEYWORDS)
@@ -321,13 +384,13 @@ class TestBuildJobSearchUrl:
         assert parse_qs(urlparse(url).query)["f_WT"] == ["C++"]
 
     def test_a_facet_token_cannot_inject_an_easy_apply_parameter(self):
-        url = build_job_search_url("python", job_type="x&f_EA=true", easy_apply=True)
+        url = build_job_search_url("python", job_type="x&f_AL=true", easy_apply=True)
 
-        assert url == f"{JOBS}keywords=python&f_JT=x%26f_EA%3Dtrue&f_EA=true"
+        assert url == f"{JOBS}keywords=python&f_JT=x%26f_AL%3Dtrue&f_AL=true"
         assert parse_qs(urlparse(url).query) == {
             "keywords": ["python"],
-            "f_JT": ["x&f_EA=true"],
-            "f_EA": ["true"],
+            "f_JT": ["x&f_AL=true"],
+            "f_AL": ["true"],
         }
 
     def test_mixed_work_types_keep_token_order_and_literal_commas(self):
@@ -378,8 +441,10 @@ class TestBuildJobSearchUrl:
         )
 
     def test_easy_apply_true_adds_the_flag(self):
+        # f_AL, never f_EA: f_EA is LinkedIn's "Under 10 applicants" filter,
+        # and a search sent with it is kept, so nothing downstream would notice.
         assert build_job_search_url("python", easy_apply=True) == (
-            f"{JOBS}keywords=python&f_EA=true"
+            f"{JOBS}keywords=python&f_AL=true"
         )
 
     def test_easy_apply_false_omits_the_flag(self):

@@ -401,21 +401,21 @@ def normalize_company_identifier(value: str) -> str:
             "Missing company_name (the /company/ slug of the organization)."
         )
 
-    parsed = _parse_linkedin_url(value, want="/company/ slug", pattern=_COMPANY_SLUG)
-    if parsed is not None:
-        route, reference = parsed
-        if route not in _ORGANIZATION_ROUTES or reference is None:
-            raise InvalidReferenceError(
-                "That is a LinkedIn link but not a company page. Pass the "
-                '/company/ slug, for example "microsoft".'
-            )
+    reference = _identifier(value, _COMPANY_SLUG)
+    if reference is not None:
         return reference
 
-    reference = _identifier(value, _COMPANY_SLUG)
-    if reference is None:
+    parsed = _parse_linkedin_url(value, want="/company/ slug", pattern=_COMPANY_SLUG)
+    if parsed is None:
         raise InvalidReferenceError(
             "That is not a LinkedIn company slug. Pass the part after /company/ "
             'in a company URL, for example "microsoft".'
+        )
+    route, reference = parsed
+    if route not in _ORGANIZATION_ROUTES or reference is None:
+        raise InvalidReferenceError(
+            "That is a LinkedIn link but not a company page. Pass the "
+            '/company/ slug, for example "microsoft".'
         )
     return reference
 
@@ -567,8 +567,13 @@ def normalize_job_id(value: str) -> str:
 
 
 def normalize_thread_id(value: str) -> str:
-    """The id for a conversation, from the id or from a reference to it."""
-    thread_id = normalize_opaque_id(value, field="thread_id", route=_THREAD_ROUTE)
+    """The id for a conversation, from the id or from a reference to it.
+
+    The decoded id is judged once more, so ``lnkd%2ein`` is refused as the short
+    link it decodes to here, before a browser starts, and not on a later call.
+    """
+    decoded = normalize_opaque_id(value, field="thread_id", route=_THREAD_ROUTE)
+    thread_id = normalize_opaque_id(decoded, field="thread_id", route=_THREAD_ROUTE)
     if thread_id == "new":
         raise InvalidReferenceError(
             "thread_id refers to the new-message composer, not a conversation. "
