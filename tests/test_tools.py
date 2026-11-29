@@ -3396,7 +3396,7 @@ class TestInvitationTools:
 
         assert result is expected
         mock_extractor.get_invitations.assert_awaited_once_with(
-            direction, offset=20, limit=30
+            direction, offset=20, limit=30, tool_timeout=ANY
         )
 
     async def test_both_tools_are_published_read_only(self):

@@ -2440,3 +2440,82 @@ class TestWheelLoad:
         wheel_load.assert_awaited_once_with(None)
         assert result.text == "Skills\nPython"
         assert result.error == wheel_error
+
+
+class TestStrictCapture:
+    """A page walk's capture neither re-navigates nor clicks through a sign-in."""
+
+    _NOISE = "More profiles for you\n\nAbout\nAccessibility\nTalent Solutions"
+
+    async def test_a_chrome_only_page_is_reported_without_a_second_navigation(
+        self, mock_page
+    ):
+        mock_page.evaluate = AsyncMock(
+            return_value={"source": "root", "text": self._NOISE, "references": []}
+        )
+        capture = _capture(mock_page)
+        sleep = AsyncMock()
+        with (
+            patch(
+                "linkedin_mcp_server.linkedin.session.scroll_to_bottom",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.detect_rate_limit",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.session.handle_modal_close",
+                new_callable=AsyncMock,
+                return_value=False,
+            ),
+            patch("linkedin_mcp_server.linkedin.session.asyncio.sleep", sleep),
+        ):
+            result = await capture.capture(
+                "https://www.linkedin.com/search/results/people/?keywords=&page=2",
+                "search_results",
+                CapturePlan(CaptureMode.SEARCH_RESULTS, strict=True),
+            )
+
+        assert result.text == RATE_LIMITED_SECTION_TEXT
+        assert mock_page.goto.await_count == 1
+        assert all(
+            call.args != (RATE_LIMIT_RETRY_DELAY,) for call in sleep.await_args_list
+        )
+
+    async def test_a_strict_capture_refuses_the_saved_account_chooser(self, mock_page):
+        capture = _capture(mock_page)
+        navigate = AsyncMock(side_effect=AuthenticationError("chooser"))
+        with (
+            patch.object(capture._navigator, "_navigate_to_page", navigate),
+            pytest.raises(AuthenticationError),
+        ):
+            await capture.capture(
+                "https://www.linkedin.com/search/results/people/?keywords=",
+                "search_results",
+                CapturePlan(CaptureMode.SEARCH_RESULTS, strict=True),
+            )
+
+        assert navigate.await_args is not None
+        assert navigate.await_args.kwargs == {"allow_remember_me": False}
+
+    async def test_an_ordinary_capture_keeps_its_one_retry(self, mock_page):
+        capture = _capture(mock_page)
+        navigate = AsyncMock()
+        with (
+            patch.object(capture._navigator, "_navigate_to_page", navigate),
+            patch.object(
+                capture,
+                "_extract_loaded_section",
+                AsyncMock(return_value=ExtractedSection(RATE_LIMITED_SECTION_TEXT, [])),
+            ),
+            patch("linkedin_mcp_server.linkedin.session.asyncio.sleep", AsyncMock()),
+        ):
+            await capture.capture(
+                "https://www.linkedin.com/in/x/",
+                "main_profile",
+                CapturePlan(),
+            )
+
+        assert navigate.await_count == 2
+        assert all(call.kwargs == {} for call in navigate.await_args_list)

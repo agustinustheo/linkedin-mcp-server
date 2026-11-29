@@ -6,6 +6,7 @@ send one.
 """
 
 import logging
+import time
 from typing import Annotated, Any
 
 from fastmcp import Context, FastMCP
@@ -38,6 +39,7 @@ def register_invitation_tools(
         # Refused before the browser: a walk the guard will not allow must
         # cost LinkedIn nothing at all.
         paging_guard().preflight("page", count=1)
+        started = time.monotonic()
         extractor = await get_ready_extractor(ctx, tool_name=tool_name)
         logger.info(
             "Listing %s invitations (offset=%d, limit=%d)", direction, offset, limit
@@ -45,7 +47,12 @@ def register_invitation_tools(
         await ctx.report_progress(
             progress=0, total=100, message=f"Loading {direction} invitations"
         )
-        result = await extractor.get_invitations(direction, offset=offset, limit=limit)
+        result = await extractor.get_invitations(
+            direction,
+            offset=offset,
+            limit=limit,
+            tool_timeout=max(0.0, tool_timeout - (time.monotonic() - started)),
+        )
         await ctx.report_progress(progress=100, total=100, message="Complete")
         return result
 
@@ -84,9 +91,10 @@ def register_invitation_tools(
             ({offset, returned, loaded, next_offset, reason}). Continue with
             offset=pagination.next_offset until next_offset is null. reason is
             complete (the list ended), limit (more may follow), scroll_cap
-            (this call's batch ceiling was reached first; continue from
-            next_offset) or throttled (LinkedIn answered 429/999; wait before
-            continuing). Only invitations from or to members and pages are
+            or time_budget (this call stopped early; continue from
+            next_offset), depth_limit (offset is deeper than one call can
+            load, about 300 sent or 600 received; next_offset is null) or
+            throttled (LinkedIn answered 429/999; wait before continuing). Only invitations from or to members and pages are
             listed. The LLM should parse the raw text of each entry.
         """
         return await _list(ctx, "received", "get_received_invitations", offset, limit)
@@ -127,9 +135,10 @@ def register_invitation_tools(
             ({offset, returned, loaded, next_offset, reason}). Continue with
             offset=pagination.next_offset until next_offset is null. reason is
             complete (the list ended), limit (more may follow), scroll_cap
-            (this call's batch ceiling was reached first; continue from
-            next_offset) or throttled (LinkedIn answered 429/999; wait before
-            continuing). Only invitations from or to members and pages are
+            or time_budget (this call stopped early; continue from
+            next_offset), depth_limit (offset is deeper than one call can
+            load, about 300 sent or 600 received; next_offset is null) or
+            throttled (LinkedIn answered 429/999; wait before continuing). Only invitations from or to members and pages are
             listed. The LLM should parse the raw text of each entry.
         """
         return await _list(ctx, "sent", "get_sent_invitations", offset, limit)

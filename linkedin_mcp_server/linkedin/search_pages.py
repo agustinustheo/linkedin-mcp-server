@@ -134,6 +134,7 @@ async def read_search_pages(
                 plan=CapturePlan(
                     CaptureMode.SEARCH_RESULTS,
                     reference_cap=PAGED_SEARCH_REFERENCE_CAP,
+                    strict=True,
                 ),
             )
         except LinkedInOperationError as e:
@@ -152,7 +153,7 @@ async def read_search_pages(
             throttle.throttled_count() > throttled_before
             or extracted.text == RATE_LIMITED_SECTION_TEXT
         ):
-            guard.note_throttled()
+            guard.note_throttled(throttle.throttled_retry_after())
             section_errors[section_name] = rate_limited_section_error()
             reason = "throttled"
             break
@@ -188,6 +189,9 @@ async def read_search_pages(
     else:
         reason = "max_pages"
 
+    if reason == "max_pages" and current > LINKEDIN_LAST_SEARCH_PAGE:
+        # The hundredth page was read: there is no page to continue to.
+        reason = "complete"
     exhausted = reason in {"complete", "no_new_results"}
     pagination: dict[str, Any] = {
         "page": page,

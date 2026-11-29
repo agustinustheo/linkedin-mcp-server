@@ -100,6 +100,10 @@ class CapturePlan:
     max_scrolls: int | None = None
     #: Replaces the section's reference cap for this capture when set.
     reference_cap: int | None = None
+    #: A page walk's capture: no second navigation after a chrome-only page,
+    #: and no click through LinkedIn's saved-account chooser. Both are retries
+    #: through a refusal, which a walk reports instead.
+    strict: bool = False
 
 
 def capture_plan_for_url(url: str, max_scrolls: int | None = None) -> CapturePlan:
@@ -279,7 +283,7 @@ class SectionCapture:
         try:
             try:
                 result = await self._capture_once(url, section_name, plan, listener)
-                if result.text != RATE_LIMITED_SECTION_TEXT:
+                if result.text != RATE_LIMITED_SECTION_TEXT or plan.strict:
                     return result
 
                 if CaptureMode.OVERLAY in plan.mode:
@@ -356,7 +360,10 @@ class SectionCapture:
         permalink_capture: _PermalinkResponseListener | None = None,
     ) -> ExtractedSection:
         """Single attempt to navigate and capture a section."""
-        await self._navigator._navigate_to_page(url)
+        if plan.strict:
+            await self._navigator._navigate_to_page(url, allow_remember_me=False)
+        else:
+            await self._navigator._navigate_to_page(url)
         if CaptureMode.OVERLAY in plan.mode:
             return await self._extract_overlay_content(url, section_name)
         return await self._extract_loaded_section(

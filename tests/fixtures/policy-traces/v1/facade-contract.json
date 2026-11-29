@@ -54,7 +54,7 @@
       },
       "get_invitations": {
         "coroutine": true,
-        "signature": "(self, direction: 'InvitationDirection', *, offset: 'int' = 0, limit: 'int' = 50) -> 'dict[str, Any]'"
+        "signature": "(self, direction: 'InvitationDirection', *, offset: 'int' = 0, limit: 'int' = 50, tool_timeout: 'float | None' = None) -> 'dict[str, Any]'"
       },
       "get_job_apply_url": {
         "coroutine": true,
