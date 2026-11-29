@@ -178,6 +178,14 @@ def _reference(key: str, text: str, direction: InvitationDirection) -> Reference
     return reference
 
 
+def _merge(
+    known: list[dict[str, str]], latest: list[dict[str, str]]
+) -> list[dict[str, str]]:
+    """*known* followed by the cards of *latest* it does not hold yet."""
+    seen = {card["key"] for card in known}
+    return known + [card for card in latest if card["key"] not in seen]
+
+
 def _entry_text(raw: Any) -> str:
     """One entry's text with no blank line inside it.
 
@@ -252,7 +260,7 @@ class InvitationsReader:
         # Again, because the wait is long enough for a redirect to land: a
         # challenge that arrived during it would otherwise read as an empty
         # list, and nothing would halt the next call.
-        await self._guarded(guard, self._session.check_rate_limit())
+        await self._guarded(guard, self._check_barriers(url))
 
         cards = await self._read_cards()
         reason: str | None = None
@@ -284,7 +292,8 @@ class InvitationsReader:
                 + (SCROLL_GAP_SECONDS[1] + _BATCH_TIMEOUT_SECONDS)
                 > budget
             ):
-                reason = "time_budget"
+                # Short of the offset, a repeat would stop at the same place.
+                reason = "time_budget" if len(cards) > offset else "depth_limit"
                 break
             try:
                 await guard.before_load("scroll")
@@ -300,9 +309,12 @@ class InvitationsReader:
             scrolls += 1
             before = len(cards)
             await self._session.run_on_linkedin(_SCROLL_LAST_CARD_JS)
-            cards = await self._await_batch(before)
+            # Merged, never replaced: a page that changed under the batch (a
+            # rate-limit page, a challenge) renders no cards, and replacing
+            # would throw away every card already read.
+            cards = _merge(cards, await self._await_batch(before))
             try:
-                await self._guarded(guard, self._session.check_rate_limit())
+                await self._guarded(guard, self._check_barriers(url))
             except RateLimitError:
                 # The guard is already paused; return what was read.
                 section_errors["invitations"] = rate_limited_section_error()
@@ -320,12 +332,13 @@ class InvitationsReader:
             section_errors["invitations"] = {
                 "error_type": "depth_limit",
                 "error_message": (
-                    f"Only the first {len(cards)} invitations can be loaded in "
-                    f"one call, so offset {offset} is out of reach. LinkedIn "
-                    "offers no way to start the list further down."
+                    f"Only the first {len(cards)} invitations could be loaded "
+                    f"within this call's batch and time limits, so offset "
+                    f"{offset} is out of reach. LinkedIn offers no way to start "
+                    "the list further down."
                 ),
             }
-        if not card_seen and not cards:
+        if not card_seen and not cards and reason == "complete":
             section_errors["invitations"] = {
                 "error_type": "no_invitations_seen",
                 "error_message": (
@@ -356,6 +369,11 @@ class InvitationsReader:
         if section_errors:
             result["section_errors"] = section_errors
         return result
+
+    async def _check_barriers(self, url: str) -> None:
+        """Raise on a challenge route, a rate-limit page or a sign-in surface."""
+        await self._session.check_rate_limit()
+        await self._navigator._raise_if_auth_barrier(url)
 
     async def _guarded(self, guard: PagingGuard, step: Any) -> Any:
         """Await *step*, halting or pausing *guard* on what LinkedIn refused."""

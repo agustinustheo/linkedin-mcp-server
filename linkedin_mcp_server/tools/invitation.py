@@ -95,8 +95,9 @@ def register_invitation_tools(
             next_offset), depth_limit (offset is deeper than one call can
             load, about 300 sent or 600 received; next_offset is null), budget
             (the hourly or daily paging budget ran out; continue later) or
-            throttled (LinkedIn answered 429/999; wait before continuing). Only invitations from or to members and pages are
-            listed. The LLM should parse the raw text of each entry.
+            throttled (LinkedIn answered 429/999; wait before continuing).
+            Only invitations from or to members and pages are listed. The LLM
+            should parse the raw text of each entry.
         """
         return await _list(ctx, "received", "get_received_invitations", offset, limit)
 
@@ -140,7 +141,8 @@ def register_invitation_tools(
             next_offset), depth_limit (offset is deeper than one call can
             load, about 300 sent or 600 received; next_offset is null), budget
             (the hourly or daily paging budget ran out; continue later) or
-            throttled (LinkedIn answered 429/999; wait before continuing). Only invitations from or to members and pages are
-            listed. The LLM should parse the raw text of each entry.
+            throttled (LinkedIn answered 429/999; wait before continuing).
+            Only invitations from or to members and pages are listed. The LLM
+            should parse the raw text of each entry.
         """
         return await _list(ctx, "sent", "get_sent_invitations", offset, limit)

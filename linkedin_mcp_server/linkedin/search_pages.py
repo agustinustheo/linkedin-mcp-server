@@ -21,7 +21,11 @@ from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from linkedin_mcp_server.core import throttle
-from linkedin_mcp_server.core.exceptions import LinkedInOperationError, RateLimitError
+from linkedin_mcp_server.core.exceptions import (
+    LinkedInOperationError,
+    NetworkError,
+    RateLimitError,
+)
 from linkedin_mcp_server.core.pacing import (
     PAGE_GAP_SECONDS,
     PagingGuard,
@@ -58,6 +62,7 @@ StopReason = Literal[
     "time_budget",
     "throttled",
     "budget",
+    "empty_page",
     "error",
 ]
 
@@ -167,6 +172,17 @@ async def read_search_pages(
             section_errors[section_name] = rate_limited_section_error()
             reason = "throttled"
             break
+        except NetworkError as e:
+            # A redirect off LinkedIn or a dropped connection, not a refusal:
+            # keep the pages read, as any other mid-walk stop does.
+            if not texts:
+                raise
+            section_errors[section_name] = {
+                "error_type": type(e).__name__,
+                "error_message": str(e),
+            }
+            reason = "error"
+            break
         except LinkedInOperationError as e:
             halt_on_barrier(guard, e)
             raise
@@ -179,11 +195,11 @@ async def read_search_pages(
             break
         slowest = max(slowest, time.monotonic() - page_started)
 
-        if (
-            throttle.throttled_count() > throttled_before
-            or extracted.text == RATE_LIMITED_SECTION_TEXT
-        ):
-            guard.note_throttled(throttle.throttled_retry_after())
+        refused = throttle.throttled_count() > throttled_before
+        if refused or extracted.text == RATE_LIMITED_SECTION_TEXT:
+            # Without a recorded 429/999 a chrome-only page may be a slow
+            # render, so the pause is shorter; it is never retried either way.
+            guard.note_throttled(throttle.throttled_retry_after(), evidence=refused)
             section_errors[section_name] = rate_limited_section_error()
             reason = "throttled"
             break
@@ -194,9 +210,19 @@ async def read_search_pages(
 
         pages_fetched += 1
         if not extracted.text:
-            # Nothing rendered, so nothing to page through either. Links
-            # without text are dropped, as a single-page search always did.
-            reason = "complete"
+            if texts:
+                # Mid-walk, a blank page is a failed read, not the end.
+                section_errors[section_name] = {
+                    "error_type": "empty_page",
+                    "error_message": f"Page {current} rendered no text.",
+                }
+                reason = "error"
+                break
+            # Nothing rendered at all. A search with no matches renders
+            # LinkedIn's notice, so this is an unread page rather than the end:
+            # the cursor stays on it. Links without text are dropped, and no
+            # section error is added, as a single-page search always did.
+            reason = "empty_page"
             break
         urls = _result_urls(extracted.references, result_kinds)
         if not urls:

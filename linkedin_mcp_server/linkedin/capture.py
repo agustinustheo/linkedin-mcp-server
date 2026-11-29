@@ -310,6 +310,11 @@ class SectionCapture:
                 landed = self._session.page.url
                 if is_another_site(landed):
                     raise_if_off_linkedin(landed)
+                if plan.strict:
+                    # A challenge redirect is the likeliest cause of a read
+                    # that crashed mid-walk; raise it rather than an error.
+                    await self._session.check_rate_limit()
+                    await self._navigator._raise_if_auth_barrier(url)
                 is_overlay = CaptureMode.OVERLAY in plan.mode
                 logger.warning(
                     "Failed to extract %s %s: %s",
@@ -466,6 +471,14 @@ class SectionCapture:
         else:
             scrolls = plan.max_scrolls if plan.max_scrolls is not None else 5
             await self._session.scroll_body(pause_time=0.5, max_scrolls=scrolls)
+
+        if plan.strict:
+            # Again, after the waits and scrolls above: a challenge that
+            # redirected the page during them would otherwise be read as
+            # content, and the walk would never learn it met one. The route
+            # and the page's own sign-in markers both, as navigation checks.
+            await self._session.check_rate_limit()
+            await self._navigator._raise_if_auth_barrier(url)
 
         raw_result = await self._content._extract_root_content(["main"])
         raw = raw_result["text"]

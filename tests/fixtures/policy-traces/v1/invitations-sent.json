@@ -75,6 +75,11 @@
     },
     {
       "call": "get_invitations",
+      "kind": "boundary.auth",
+      "result": null
+    },
+    {
+      "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
       "program_digest": "ef61b4af9f43"
@@ -100,6 +105,11 @@
     {
       "call": "get_invitations",
       "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "get_invitations",
+      "kind": "boundary.auth",
+      "result": null
     }
   ],
   "result": {
