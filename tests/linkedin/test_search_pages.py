@@ -4,23 +4,26 @@ from __future__ import annotations
 
 import random
 from typing import Any, cast
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from linkedin_mcp_server.core import throttle
-from linkedin_mcp_server.core.exceptions import AuthenticationError
+from linkedin_mcp_server.core.exceptions import AuthenticationError, RateLimitError
 from linkedin_mcp_server.core.pacing import (
+    LoadKind,
     PagingGuard,
     PagingHaltedError,
     PagingRefusedError,
 )
-from linkedin_mcp_server.linkedin.capture import CaptureMode, SectionCapture
+from linkedin_mcp_server.linkedin.capture import SectionCapture
 from linkedin_mcp_server.linkedin.contracts import (
     RATE_LIMITED_SECTION_TEXT,
     ExtractedSection,
 )
-from linkedin_mcp_server.linkedin.link_metadata import PAGED_SEARCH_REFERENCE_CAP
+from linkedin_mcp_server.linkedin.content import PageContentReader
+from linkedin_mcp_server.linkedin.navigation import PageNavigator
+from linkedin_mcp_server.linkedin.session import PageSession
 from linkedin_mcp_server.linkedin.search_pages import (
     LINKEDIN_LAST_SEARCH_PAGE,
     read_search_pages,
@@ -119,13 +122,46 @@ async def test_the_cursor_walks_past_page_one_and_stops_at_the_end():
     assert "No results found" not in result["sections"]["search_results"]
 
 
-async def test_every_page_keeps_all_its_result_links():
-    capture = _Capture(_page(0))
+async def test_every_page_keeps_all_its_result_links(mock_page):
+    """Ten results interleaved with two mutuals each survive the capture whole.
 
-    await _walk(capture)
+    Through the real SectionCapture and reference builder, because the cap is
+    applied there: the search cap of 15 kept only five of these results.
+    """
+    raw: list[dict[str, Any]] = []
+    for i in range(10):
+        raw.append(
+            {"href": f"https://www.linkedin.com/in/result-{i}/", "text": f"R {i}"}
+        )
+        for m in range(2):
+            raw.append(
+                {
+                    "href": f"https://www.linkedin.com/in/mutual-{i}-{m}/",
+                    "text": f"Mutual Person {i}{m}",
+                }
+            )
+    mock_page.evaluate = AsyncMock(
+        return_value={"source": "root", "text": "Ten results", "references": raw}
+    )
+    session = PageSession(mock_page)
+    navigator = PageNavigator(session)
+    capture = SectionCapture(session, navigator, PageContentReader(session))
+    with (
+        patch.object(navigator, "_navigate_to_page", AsyncMock()),
+        patch("linkedin_mcp_server.linkedin.session.scroll_to_bottom", AsyncMock()),
+        patch("linkedin_mcp_server.linkedin.session.detect_rate_limit", AsyncMock()),
+        patch(
+            "linkedin_mcp_server.linkedin.session.handle_modal_close",
+            AsyncMock(return_value=False),
+        ),
+    ):
+        result = await read_search_pages(
+            capture, _guard(), BASE, result_kinds=PEOPLE, max_pages=1
+        )
 
-    assert capture.plans[0].mode is CaptureMode.SEARCH_RESULTS
-    assert capture.plans[0].reference_cap == PAGED_SEARCH_REFERENCE_CAP
+    urls = {ref["url"] for ref in result["references"]["search_results"]}
+    assert len(urls) == 30
+    assert {f"/in/result-{i}/" for i in range(10)} <= urls
 
 
 async def test_a_page_repeating_earlier_results_ends_the_walk():
@@ -146,6 +182,54 @@ async def test_no_page_past_linkedins_hundredth_is_requested():
     assert capture.urls == []
     assert result["pagination"]["reason"] == "complete"
     assert result["pagination"]["next_page"] is None
+
+
+class _RefusesThirdLoad(PagingGuard):
+    """A guard whose budget runs out on the third page load."""
+
+    loads: int = 0
+
+    async def before_load(self, kind: LoadKind) -> None:
+        self.loads += 1
+        if self.loads == 3:
+            raise PagingRefusedError("budget spent", retry_after=600)
+        await super().before_load(kind)
+
+
+async def test_a_budget_spent_mid_walk_returns_the_pages_already_read():
+    async def no_pause(seconds: float) -> None:
+        return None
+
+    guard = _RefusesThirdLoad(sleep=no_pause, rng=random.Random(1))
+    capture = _Capture(_page(0), _page(10), _page(20))
+
+    result = await _walk(capture, max_pages=3, guard=guard)
+
+    assert len(capture.urls) == 2
+    assert result["pagination"]["reason"] == "budget"
+    assert result["pagination"]["next_page"] == 3
+    assert result["section_errors"]["search_results"]["retry_after"] == 600
+    assert len(result["references"]["search_results"]) == 20
+
+
+async def test_a_budget_spent_before_any_page_raises():
+    guard = _guard()
+    guard.note_throttled()
+
+    with pytest.raises(PagingRefusedError):
+        await _walk(_Capture(_page(0)), guard=guard)
+
+
+async def test_a_rate_limit_page_mid_walk_keeps_what_was_read_and_pauses():
+    guard = _guard()
+    capture = _Capture(_page(0), RateLimitError("slow down", suggested_wait_time=60))
+
+    result = await _walk(capture, max_pages=3, guard=guard)
+
+    assert result["pagination"]["reason"] == "throttled"
+    assert result["pagination"]["next_page"] == 2
+    with pytest.raises(PagingRefusedError):
+        guard.preflight("page")
 
 
 async def test_the_hundredth_page_ends_the_cursor():

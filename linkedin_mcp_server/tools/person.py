@@ -161,9 +161,11 @@ def register_person_tools(
         """
         Search for people on LinkedIn, one or more result pages at a time.
 
-        Results come ten to a page. To list every 1st-degree connection, call
+        Results come ten to a page. To list 1st-degree connections, call
         with network=["F"] and keywords="", then call again with
-        page=pagination.next_page until next_page is null. Pages are paced
+        page=pagination.next_page until next_page is null. LinkedIn serves at
+        most 100 pages (1,000 results) per search; narrow it with keywords,
+        location or current_company to reach the rest of a larger network. Pages are paced
         several seconds apart and capped per call and per hour to keep the
         account safe; a refused call says how long to wait.
 
@@ -210,8 +212,9 @@ def register_person_tools(
             pagination ({page, pages_fetched, next_page, reason}) is always
             present: next_page is the page to request next, or null once the
             results ran out. reason is complete, no_new_results, max_pages,
-            time_budget, throttled (LinkedIn answered 429/999; wait before
-            continuing from next_page) or error (see section_errors).
+            time_budget, budget (the paging budget ran out; continue later),
+            throttled (LinkedIn answered 429/999; wait before continuing from
+            next_page) or error (see section_errors).
             The LLM should parse the raw text to extract individual people and their profiles.
         """
         try:

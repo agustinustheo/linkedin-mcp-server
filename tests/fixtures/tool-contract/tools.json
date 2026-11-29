@@ -1077,7 +1077,7 @@
       "openWorldHint": true,
       "readOnlyHint": true
     },
-    "description": "Search for people on LinkedIn, one or more result pages at a time.\n\nResults come ten to a page. To list every 1st-degree connection, call\nwith network=[\"F\"] and keywords=\"\", then call again with\npage=pagination.next_page until next_page is null. Pages are paced\nseveral seconds apart and capped per call and per hour to keep the\naccount safe; a refused call says how long to wait.",
+    "description": "Search for people on LinkedIn, one or more result pages at a time.\n\nResults come ten to a page. To list 1st-degree connections, call\nwith network=[\"F\"] and keywords=\"\", then call again with\npage=pagination.next_page until next_page is null. LinkedIn serves at\nmost 100 pages (1,000 results) per search; narrow it with keywords,\nlocation or current_company to reach the rest of a larger network. Pages are paced\nseveral seconds apart and capped per call and per hour to keep the\naccount safe; a refused call says how long to wait.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

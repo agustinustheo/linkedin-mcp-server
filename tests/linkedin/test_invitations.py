@@ -14,7 +14,8 @@ import pytest
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from linkedin_mcp_server.core import throttle
-from linkedin_mcp_server.core.exceptions import AuthenticationError
+from linkedin_mcp_server.core import pacing as pacing_module
+from linkedin_mcp_server.core.exceptions import AuthenticationError, RateLimitError
 from linkedin_mcp_server.core.pacing import (
     MAX_SCROLLS_PER_CALL,
     PagingGuard,
@@ -290,6 +291,48 @@ async def test_linkedins_retry_after_sets_the_cooldown():
     with pytest.raises(PagingRefusedError) as refused:
         guard.preflight("page")
     assert refused.value.retry_after == 7200
+
+
+async def test_a_budget_spent_mid_walk_returns_the_cards_already_loaded():
+    guard = _guard()
+    for _ in range(pacing_module.BUDGETS["scroll"][0][0] - 1):
+        guard._loads["scroll"].append(guard.clock())
+    session = _Session(_cards(10), _cards(20))
+    _growing(session)
+    reader, _ = _reader(session)
+
+    result = await reader.list_invitations("sent", limit=100, guard=guard)
+
+    assert session.scrolls == 1
+    assert result["pagination"]["reason"] == "budget"
+    assert result["pagination"]["next_offset"] == result["pagination"]["returned"] > 10
+    assert result["section_errors"]["invitations"]["error_type"] == "paging_budget"
+
+
+async def test_a_rate_limit_page_after_a_batch_keeps_the_cards_and_pauses():
+    guard = _guard()
+    session = _Session(_cards(10), _cards(20))
+    session.check_rate_limit.side_effect = [None, None, RateLimitError("slow down")]
+    reader, _ = _reader(session)
+
+    result = await reader.list_invitations("sent", limit=50, guard=guard)
+
+    assert result["pagination"]["reason"] == "throttled"
+    assert result["pagination"]["returned"] == 20
+    with pytest.raises(PagingRefusedError):
+        guard.preflight("page")
+
+
+async def test_a_list_where_no_card_ever_appeared_says_so():
+    session = _Session([])
+    session.page.wait_for_function.side_effect = PlaywrightTimeoutError("none")
+    reader, _ = _reader(session)
+
+    result = await reader.list_invitations("received", guard=_guard())
+
+    assert (
+        result["section_errors"]["invitations"]["error_type"] == "no_invitations_seen"
+    )
 
 
 def test_entry_text_has_no_blank_line_to_split_on():
