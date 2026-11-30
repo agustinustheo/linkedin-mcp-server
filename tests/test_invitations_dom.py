@@ -43,10 +43,22 @@ async def dom_browser():
 
 
 async def _reader_on(
-    dom_browser: Any, *, total: int, batch: int
+    dom_browser: Any,
+    *,
+    total: int,
+    batch: int,
+    suggestions: int = 0,
+    edits: tuple[tuple[str, str], ...] = (),
 ) -> tuple[Page, InvitationsReader]:
     page = await dom_browser.new_page(viewport={"width": 1280, "height": 720})
-    body = FIXTURE.replace("__TOTAL__", str(total)).replace("__BATCH__", str(batch))
+    body = (
+        FIXTURE.replace("__TOTAL__", str(total))
+        .replace("__BATCH__", str(batch))
+        .replace("__SUGGESTIONS__", str(suggestions))
+    )
+    for old, new in edits:
+        assert body.count(old) == 1, old
+        body = body.replace(old, new)
     await page.route(
         "https://www.linkedin.com/**",
         lambda route: route.fulfill(content_type="text/html", body=body),
@@ -130,3 +142,122 @@ async def test_an_empty_list_returns_no_entries(dom_browser, monkeypatch):
     assert "references" not in result
     assert result["pagination"]["returned"] == 0
     assert result["pagination"]["next_offset"] is None
+
+
+# "People you may know" on the received list. Read as invitations, a caller
+# "accepting" one with connect_with_person would send an invitation instead.
+
+
+async def test_suggestions_on_an_empty_received_list_are_not_invitations(
+    dom_browser, monkeypatch
+):
+    monkeypatch.setattr(invitations_module, "_FIRST_CARD_TIMEOUT_MS", 500)
+    page, reader = await _reader_on(dom_browser, total=0, batch=10, suggestions=8)
+
+    result = await reader.list_invitations("received")
+
+    assert result["sections"] == {}
+    assert "references" not in result
+    assert result["pagination"]["returned"] == 0
+    assert result["pagination"]["reason"] == "complete"
+    assert await _pressed(page) == ""
+
+
+async def test_suggestions_below_one_invitation_stay_out_of_its_entry(dom_browser):
+    page, reader = await _reader_on(dom_browser, total=1, batch=10, suggestions=8)
+
+    result = await reader.list_invitations("received")
+
+    assert [ref["url"] for ref in result["references"]["invitations"]] == [
+        "/in/member-0/"
+    ]
+    assert "Note from member 0" in result["sections"]["invitations"]
+    assert "Suggested" not in result["sections"]["invitations"]
+    assert "People you may know" not in result["sections"]["invitations"]
+    assert await _pressed(page) == ""
+
+
+async def test_suggestions_below_a_long_received_list_are_not_read(dom_browser):
+    page, reader = await _reader_on(dom_browser, total=25, batch=10, suggestions=8)
+
+    result = await reader.list_invitations("received", limit=50)
+
+    urls = [ref["url"] for ref in result["references"]["invitations"]]
+    assert urls == [f"/in/member-{i}/" for i in range(25)]
+    assert "Suggested" not in result["sections"]["invitations"]
+    assert result["pagination"]["reason"] == "complete"
+    assert await _pressed(page) == ""
+
+
+# The suggestion box created detached, then placed by the test.
+_DETACHED_BOX = (
+    "const box = document.getElementById('suggestions');",
+    "const box = document.createElement('div'); window.suggestionBox = box;",
+)
+
+
+async def test_suggestions_after_cards_in_the_list_stay_out_of_entries(dom_browser):
+    page, reader = await _reader_on(
+        dom_browser,
+        total=3,
+        batch=10,
+        suggestions=4,
+        edits=(
+            _DETACHED_BOX,
+            (
+                "append(list, Math.min(10, TOTAL));",
+                "append(list, Math.min(10, TOTAL)); list.appendChild(window.suggestionBox);",
+            ),
+        ),
+    )
+
+    result = await reader.list_invitations("received")
+
+    urls = [ref["url"] for ref in result["references"]["invitations"]]
+    assert urls == [f"/in/member-{i}/" for i in range(3)]
+    assert "Suggested" not in result["sections"]["invitations"]
+    assert "People you may know" not in result["sections"]["invitations"]
+    assert await _pressed(page) == ""
+
+
+async def test_suggestions_sharing_a_batch_with_one_card_stay_out_of_it(dom_browser):
+    page, reader = await _reader_on(
+        dom_browser,
+        total=11,
+        batch=10,
+        suggestions=4,
+        edits=(
+            _DETACHED_BOX,
+            (
+                "append(wrapper, BATCH);",
+                "append(wrapper, BATCH); wrapper.appendChild(window.suggestionBox);",
+            ),
+        ),
+    )
+
+    result = await reader.list_invitations("received", limit=50)
+
+    urls = [ref["url"] for ref in result["references"]["invitations"]]
+    assert urls == [f"/in/member-{i}/" for i in range(11)]
+    assert "Note from member 10" in result["sections"]["invitations"]
+    assert "Suggested" not in result["sections"]["invitations"]
+    assert await _pressed(page) == ""
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        ('componentkey="ConnectButtonstate:invitation:urn:li:member:${i}"', ""),
+        ('<svg id="person-plus-outline-small"></svg>', ""),
+    ],
+    ids=["icon_only", "key_only"],
+)
+async def test_either_suggestion_mark_alone_is_enough(dom_browser, monkeypatch, edit):
+    monkeypatch.setattr(invitations_module, "_FIRST_CARD_TIMEOUT_MS", 500)
+    _, reader = await _reader_on(
+        dom_browser, total=0, batch=10, suggestions=8, edits=(edit,)
+    )
+
+    result = await reader.list_invitations("received")
+
+    assert "references" not in result

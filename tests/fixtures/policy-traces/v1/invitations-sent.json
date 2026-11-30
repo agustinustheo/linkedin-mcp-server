@@ -66,7 +66,7 @@
       "call": "get_invitations",
       "kind": "wait_for_function",
       "operation": "invitation_card_ready",
-      "program_digest": "32850b4be21f",
+      "program_digest": "78c0a7e23933",
       "timeout_ms": 10000
     },
     {
@@ -82,7 +82,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "605f6b966056"
     },
     {
       "call": "get_invitations",
@@ -94,13 +94,13 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_scroll_last_card",
-      "program_digest": "f6dcc01d3029"
+      "program_digest": "96ab025872b4"
     },
     {
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "605f6b966056"
     },
     {
       "call": "get_invitations",

@@ -15,7 +15,13 @@
   - Ten cards render first; bringing the last into view appends the next
     batch.
 
-  __TOTAL__ and __BATCH__ are substituted by the test.
+  - "People you may know" cards (measured on /mynetwork/grow/ and reported on
+    an empty received list) link one member each, as invitations do, and
+    differ by a connect button keyed componentkey="ConnectButton..." holding a
+    person-plus icon, plus a dismiss button. __SUGGESTIONS__ of them render
+    after the list, inside the same section.
+
+  __TOTAL__, __BATCH__ and __SUGGESTIONS__ are substituted by the test.
 -->
 <html>
 <head>
@@ -36,11 +42,13 @@
         <a href="https://www.linkedin.com/mynetwork/invitation-manager/sent">Sent</a>
         <div id="list"></div>
         <div id="sentinel"></div>
+        <div id="suggestions"></div>
       </section>
     </div>
   </main>
   <script>
     const TOTAL = __TOTAL__;
+    const SUGGESTIONS = __SUGGESTIONS__;
     const BATCH = __BATCH__;
     const SENT = location.pathname.includes('/sent/');
     const list = document.getElementById('list');
@@ -78,6 +86,31 @@
         parent.appendChild(card(rendered++));
       }
     };
+
+    const suggestion = (i) => {
+      const profile = `https://www.linkedin.com/in/suggested-${i}/`;
+      const el = document.createElement('div');
+      el.setAttribute('data-display-contents', 'true');
+      el.innerHTML = `
+        <div class="card">
+          <button type="button"><svg id="xmark-outline-small"></svg></button>
+          <a href="${profile}"><img alt="" width="48" height="48"></a>
+          <a href="${profile}"><p>Suggested ${i}</p></a>
+          <p>Suggested headline ${i}</p>
+          <button type="button" componentkey="ConnectButtonstate:invitation:urn:li:member:${i}">
+            <svg id="person-plus-outline-small"></svg>Connect
+          </button>
+        </div>`;
+      for (const control of el.querySelectorAll('a, button')) control.addEventListener('click', pressed);
+      return el;
+    };
+    if (SUGGESTIONS) {
+      const box = document.getElementById('suggestions');
+      const heading = document.createElement('h2');
+      heading.textContent = 'People you may know';
+      box.appendChild(heading);
+      for (let i = 0; i < SUGGESTIONS; i++) box.appendChild(suggestion(i));
+    }
 
     append(list, Math.min(10, TOTAL));
     const observer = new IntersectionObserver((entries) => {

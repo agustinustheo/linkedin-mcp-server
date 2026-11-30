@@ -66,7 +66,7 @@
       "call": "get_invitations",
       "kind": "wait_for_function",
       "operation": "invitation_card_ready",
-      "program_digest": "32850b4be21f",
+      "program_digest": "7f86c9030ef2",
       "timeout_ms": 10000
     },
     {
@@ -82,7 +82,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -94,13 +94,13 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_scroll_last_card",
-      "program_digest": "f6dcc01d3029"
+      "program_digest": "0cef22c18dcc"
     },
     {
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -121,13 +121,13 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_scroll_last_card",
-      "program_digest": "f6dcc01d3029"
+      "program_digest": "0cef22c18dcc"
     },
     {
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -139,7 +139,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -151,7 +151,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -163,7 +163,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -175,7 +175,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -187,7 +187,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -199,7 +199,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -211,7 +211,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -223,7 +223,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -235,7 +235,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -247,7 +247,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -259,7 +259,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -271,7 +271,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -283,7 +283,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -295,7 +295,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -307,7 +307,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -319,7 +319,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -334,13 +334,13 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_scroll_last_card",
-      "program_digest": "f6dcc01d3029"
+      "program_digest": "0cef22c18dcc"
     },
     {
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -352,7 +352,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -364,7 +364,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -376,7 +376,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -388,7 +388,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -400,7 +400,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -412,7 +412,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -424,7 +424,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -436,7 +436,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -448,7 +448,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -460,7 +460,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -472,7 +472,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -484,7 +484,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -496,7 +496,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -508,7 +508,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -520,7 +520,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
@@ -532,7 +532,7 @@
       "call": "get_invitations",
       "kind": "evaluate",
       "operation": "invitation_cards",
-      "program_digest": "ef61b4af9f43"
+      "program_digest": "ac2649a37baa"
     },
     {
       "call": "get_invitations",
