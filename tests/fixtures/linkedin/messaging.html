@@ -1,0 +1,97 @@
+<!doctype html>
+<!--
+  Synthetic LinkedIn messaging page. No real markup, names or class names;
+  only the behaviour the message archive reader depends on (measured November
+  2026):
+
+  - The page fetches its conversations from voyagerMessagingGraphQL with a
+    messengerConversations query, twenty at a time, and fetches the next
+    batch when the conversation list (the left column) scrolls to its end.
+  - On /messaging/thread/<id>/ it also fetches that conversation's newest
+    messages with a messengerMessages query, and older ones when the message
+    list (the right column) scrolls to its top.
+  - A compose pane can hold its own scrolling list of recipient suggestions.
+
+  The test serves the GraphQL answers. Every control records a press, which
+  the reader must never cause.
+-->
+<html>
+<head>
+  <title>Messaging | LinkedIn</title>
+  <style>
+    body { margin: 0; }
+    main { display: flex; }
+    #list { width: 300px; height: 400px; overflow-y: auto; }
+    #suggestions { width: 200px; height: 200px; overflow-y: auto; }
+    #thread { width: 500px; height: 400px; overflow-y: auto; }
+    li, .msg { min-height: 80px; list-style: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <div id="list"><ul id="rows"></ul></div>
+    <div id="thread"><div id="messages"></div><button type="button">Send</button></div>
+    <div id="suggestions"><ul>
+      <li>Suggestion</li><li>Suggestion</li><li>Suggestion</li><li>Suggestion</li>
+    </ul></div>
+  </main>
+  <script>
+    const GQL = '/voyager/api/voyagerMessagingGraphQL/graphql';
+    const match = location.pathname.match(/^\/messaging\/thread\/([^/]+)\/?$/);
+    const thread = match ? decodeURIComponent(match[1]) : null;
+    document.addEventListener('click', (event) => {
+      document.body.dataset.pressed = (document.body.dataset.pressed || '') + event.target.tagName + ';';
+    }, true);
+
+    const ask = async (query, vars) => {
+      const response = await fetch(`${GQL}?queryId=${query}.0f1e2d&variables=(${vars})`);
+      return response.json();
+    };
+    const elements = (payload) => Object.values(payload.data || {})[0].elements;
+
+    let listPage = 0, listLoading = false, listDone = false;
+    const loadList = async () => {
+      if (listLoading || listDone) return;
+      listLoading = true;
+      const found = elements(await ask('messengerConversations', `page:${listPage}`));
+      listPage += 1;
+      if (!found.length) listDone = true;
+      for (const c of found) {
+        const li = document.createElement('li');
+        li.textContent = 'Conversation';
+        document.getElementById('rows').appendChild(li);
+      }
+      listLoading = false;
+    };
+    const list = document.getElementById('list');
+    list.addEventListener('scroll', () => {
+      if (list.scrollTop + list.clientHeight >= list.scrollHeight - 10) loadList();
+    });
+
+    let threadPage = 0, threadLoading = false, threadDone = false;
+    const pane = document.getElementById('thread');
+    const loadOlder = async () => {
+      if (threadLoading || threadDone) return;
+      threadLoading = true;
+      const found = elements(await ask('messengerMessages', `thread:${thread},page:${threadPage}`));
+      threadPage += 1;
+      if (!found.length) threadDone = true;
+      const box = document.getElementById('messages');
+      const height = pane.scrollHeight;
+      for (const m of found) {
+        const div = document.createElement('div');
+        div.className = 'msg';
+        div.textContent = 'Message';
+        box.insertBefore(div, box.firstChild);
+      }
+      // Keep the view where it was, as a chat list does when older messages load.
+      pane.scrollTop = pane.scrollHeight - height;
+      threadLoading = false;
+    };
+    pane.addEventListener('scroll', () => { if (pane.scrollTop < 10) loadOlder(); });
+
+    loadList();
+    if (thread) loadOlder().then(() => { pane.scrollTop = pane.scrollHeight; });
+  </script>
+</body>
+</html>

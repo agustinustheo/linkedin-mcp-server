@@ -676,6 +676,11 @@ def semantic_program_id(program: str) -> str:
         ("performance.timeOrigin", "document_origin"),
         # Ahead of the generic profile-link marker, which all three contain.
         ("const split = (container, own)", "invitation_cards"),
+        ("panes[0].scrollTop = 0", "message_thread_scroll_top"),
+        (
+            "conversationList.scrollTop = conversationList.scrollHeight",
+            "message_list_scroll_end",
+        ),
         ("scrollIntoView({ block: 'end' })", "invitation_scroll_last_card"),
         ("EntityAnchors(main).length > 0", "invitation_card_ready"),
         ("element.ownerDocument.location.href", "owner_document_address"),

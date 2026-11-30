@@ -25,6 +25,7 @@ from linkedin_mcp_server.linkedin.invitations import (
 from linkedin_mcp_server.linkedin.job_pages import JobPageReader
 from linkedin_mcp_server.linkedin.job_policy import JobsTrackerStage
 from linkedin_mcp_server.linkedin.jobs import JobReader
+from linkedin_mcp_server.linkedin.message_archive import MessageArchiveReader
 from linkedin_mcp_server.linkedin.message_sender import MessageSender
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.person import PersonReader
@@ -74,6 +75,7 @@ class LinkedInExtractor:
             session, navigator, content, profile_page
         )
         self._invitations = InvitationsReader(session, navigator)
+        self._message_archive = MessageArchiveReader(session, navigator)
 
     async def get_page_text(self) -> str:
         """Extract innerText from the main content area of the current page."""
@@ -271,6 +273,22 @@ class LinkedInExtractor:
             date_posted=date_posted,
             max_pages=max_pages,
             content_type=content_type,
+        )
+
+    async def list_message_conversations(
+        self, *, limit: int = 100, tool_timeout: float | None = None
+    ) -> dict[str, Any]:
+        """List conversations from the page's own payloads, without opening any."""
+        return await self._message_archive.list_conversations(
+            limit=limit, tool_timeout=tool_timeout
+        )
+
+    async def get_message_history(
+        self, thread_id: str, *, tool_timeout: float | None = None
+    ) -> dict[str, Any]:
+        """Read one conversation back to its first message, as export rows."""
+        return await self._message_archive.read_conversation(
+            thread_id, tool_timeout=tool_timeout
         )
 
     async def get_inbox(self, limit: int = 20) -> dict[str, Any]:

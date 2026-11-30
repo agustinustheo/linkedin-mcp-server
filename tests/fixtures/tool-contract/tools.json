@@ -503,6 +503,42 @@
     "_meta": {
       "fastmcp": {
         "tags": [
+          "export",
+          "messaging"
+        ]
+      }
+    },
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
+    "description": "Read one whole conversation, back to its first message.\n\nRead-only: never sends, replies or archives. Opening a conversation\nmarks it read, as opening it in a browser does, and LinkedIn may show\nthe other side a seen receipt; check read in list_message_conversations\nfirst. Older messages load in batches as the conversation scrolls up,\npaced several seconds apart and capped per call and per hour.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "thread_id": {
+          "description": "A thread_id from list_message_conversations.",
+          "maxLength": 200,
+          "minLength": 8,
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id"
+      ],
+      "type": "object"
+    },
+    "name": "get_message_history",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "title": "Get Message History"
+  },
+  {
+    "_meta": {
+      "fastmcp": {
+        "tags": [
           "person"
         ]
       }
@@ -793,6 +829,40 @@
       "type": "object"
     },
     "title": "Get Sidebar Profiles"
+  },
+  {
+    "_meta": {
+      "fastmcp": {
+        "tags": [
+          "export",
+          "messaging"
+        ]
+      }
+    },
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
+    "description": "List your messaging conversations without opening any of them.\n\nRead-only, and nothing is marked read: the list page opens no\nconversation. Use the thread_id of an entry with get_message_history.\nEntries with read=false are unread; opening one marks it read.\nThe list loads in batches as it scrolls, paced several seconds apart\nand capped per call and per hour to keep the account safe.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 100,
+          "description": "Conversations to return (1-500, default 100), newest\nactivity first.",
+          "maximum": 500,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "list_message_conversations",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "title": "List Message Conversations"
   },
   {
     "_meta": {
