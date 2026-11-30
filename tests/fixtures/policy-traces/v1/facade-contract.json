@@ -60,6 +60,10 @@
         "coroutine": true,
         "signature": "(self, job_id: 'str') -> 'dict[str, Any]'"
       },
+      "get_message_history": {
+        "coroutine": true,
+        "signature": "(self, thread_id: 'str', *, tool_timeout: 'float | None' = None) -> 'dict[str, Any]'"
+      },
       "get_my_profile": {
         "coroutine": true,
         "signature": "(self, sections: 'set[str] | None' = None, callbacks: 'ProgressCallback | None' = None, max_scrolls: 'int | None' = None) -> 'dict[str, Any]'"
@@ -75,6 +79,10 @@
       "get_sidebar_profiles": {
         "coroutine": true,
         "signature": "(self, username: 'str') -> 'dict[str, Any]'"
+      },
+      "list_message_conversations": {
+        "coroutine": true,
+        "signature": "(self, *, limit: 'int' = 100, tool_timeout: 'float | None' = None) -> 'dict[str, Any]'"
       },
       "read_company": {
         "coroutine": true,
@@ -129,9 +137,11 @@
       "get_inbox",
       "get_invitations",
       "get_job_apply_url",
+      "get_message_history",
       "get_my_profile",
       "get_saved_jobs",
       "get_sidebar_profiles",
+      "list_message_conversations",
       "read_company",
       "read_job",
       "read_person",
@@ -470,6 +480,27 @@
           "type": "object"
         }
       },
+      "get_message_history": {
+        "input": {
+          "additionalProperties": false,
+          "properties": {
+            "thread_id": {
+              "description": "A thread_id from list_message_conversations.",
+              "maxLength": 200,
+              "minLength": 8,
+              "type": "string"
+            }
+          },
+          "required": [
+            "thread_id"
+          ],
+          "type": "object"
+        },
+        "output": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
       "get_my_profile": {
         "input": {
           "additionalProperties": false,
@@ -658,6 +689,25 @@
           "required": [
             "linkedin_username"
           ],
+          "type": "object"
+        },
+        "output": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "list_message_conversations": {
+        "input": {
+          "additionalProperties": false,
+          "properties": {
+            "limit": {
+              "default": 100,
+              "description": "Conversations to return (1-500, default 100), newest\nactivity first.",
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
           "type": "object"
         },
         "output": {

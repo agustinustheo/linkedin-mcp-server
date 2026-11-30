@@ -31,6 +31,7 @@ from linkedin_mcp_server.linkedin import LinkedInExtractor
 from linkedin_mcp_server.linkedin.fields import COMPANY_SECTIONS, PERSON_SECTIONS
 from linkedin_mcp_server.server import create_mcp_server
 
+from .support import message_payloads
 from .support.policy_trace import (
     FakeClock,
     ScriptedPage,
@@ -1321,6 +1322,111 @@ async def _archive_conversation_scenario(*, already: bool) -> dict[str, Any]:
     )
 
 
+MESSAGES_RESPONSE_URL = (
+    "https://www.linkedin.com/voyager/api/voyagerMessagingGraphQL/graphql"
+    "?queryId=messengerMessages.policy&variables=(conversationUrn:2-abcdefgh)"
+)
+_ARCHIVE_ALLOWED = _READ_ONLY_ALLOWED | {"response.body.start", "response.body.finish"}
+
+
+def _message_archive_conversation(index: int) -> dict[str, Any]:
+    return message_payloads.conversation(
+        f"2-thread{index:04d}",
+        [message_payloads.member(f"member-{index}", "Member", str(index))],
+        last=1_760_000_000_000 - index * 60_000,
+    )
+
+
+async def _message_list_scenario() -> dict[str, Any]:
+    """List conversations: two arrive with the page, one more after a scroll,
+    then two scrolls that load nothing end the list."""
+    recorder = TraceRecorder("list_message_conversations", _ARCHIVE_ALLOWED)
+    clock = FakeClock(recorder)
+    page = _page(recorder)
+
+    def answer(*indexes: int) -> None:
+        payload = message_payloads.conversations_payload(
+            [_message_archive_conversation(i) for i in indexes]
+        )
+        page.emit(
+            "response",
+            ScriptedResponse(
+                recorder, CONVERSATIONS_RESPONSE_URL, json.dumps(payload).encode()
+            ),
+        )
+
+    page.goto_landings.append(f"{_LINKEDIN}/messaging/compose/")
+    page.script("goto", lambda: answer(0, 1))
+    page.script(
+        "evaluate:message_list_scroll_end",
+        lambda: answer(2) or True,
+        True,
+        True,
+    )
+    extractor = _extractor(page)
+    arguments: dict[str, Any] = {"limit": 50}
+    async with boundaries(recorder, clock):
+        with recorder.context("list_message_conversations"):
+            result = await extractor.list_message_conversations(**arguments)
+    page.assert_clean()
+    return recorder.trace(
+        {"method": "list_message_conversations", "arguments": arguments}, result
+    )
+
+
+async def _message_history_scenario() -> dict[str, Any]:
+    """Read a thread: three messages arrive with the page, two older ones after
+    scrolling to the top, then two scrolls that load nothing end it."""
+    recorder = TraceRecorder("get_message_history", _ARCHIVE_ALLOWED)
+    clock = FakeClock(recorder)
+    page = _page(recorder)
+    thread = "2-abcdefgh"
+    ada = message_payloads.member("ada-lovelace", "Ada", "Lovelace")
+
+    def answer(*numbers: int) -> None:
+        messages = [
+            message_payloads.message(
+                f"m{n}",
+                thread,
+                ada if n % 2 else message_payloads.ME,
+                f"message {n}",
+                1_760_000_000_000 + n * 1000,
+            )
+            for n in numbers
+        ]
+        for url, payload in (
+            (MESSAGES_RESPONSE_URL, message_payloads.messages_payload(messages)),
+            (
+                CONVERSATIONS_RESPONSE_URL,
+                message_payloads.conversations_payload(
+                    [message_payloads.conversation(thread, [ada])]
+                ),
+            ),
+        ):
+            page.emit(
+                "response",
+                ScriptedResponse(recorder, url, json.dumps(payload).encode()),
+            )
+
+    page.goto_landings.append(f"{_LINKEDIN}/messaging/thread/{thread}/")
+    page.script("goto", lambda: answer(2, 3, 4))
+    page.script(
+        "evaluate:message_thread_scroll_top",
+        lambda: answer(0, 1) or True,
+        True,
+        True,
+    )
+    extractor = _extractor(page)
+    arguments: dict[str, Any] = {"thread_id": thread}
+    async with boundaries(recorder, clock):
+        with recorder.context("get_message_history"):
+            result = await extractor.get_message_history(**arguments)
+    page.assert_clean()
+    return recorder.trace(
+        {"method": "get_message_history", "arguments": arguments}, result
+    )
+
+
 ROW_CLICK_STOPPED_OUTCOME = {
     "rows": [
         {"ariaLabel": "Select conversation with Ada Lovelace", "threadId": "2-ada"}
@@ -1401,9 +1507,11 @@ TOOL_FACADE_METHODS = {
     "get_inbox",
     "get_invitations",
     "get_job_apply_url",
+    "get_message_history",
     "get_my_profile",
     "get_saved_jobs",
     "get_sidebar_profiles",
+    "list_message_conversations",
     "read_company",
     "read_job",
     "read_person",
@@ -1504,6 +1612,8 @@ async def build_policy_traces() -> dict[str, dict[str, Any]]:
             "received", offset=0, limit=50, batches=[10, 16, 16, 16]
         ),
         "search-posts.json": await _single_capture_facade_scenario("search_posts"),
+        "message-list.json": await _message_list_scenario(),
+        "message-history.json": await _message_history_scenario(),
         "inbox.json": await _conversation_scenario("get_inbox"),
         "conversation.json": await _conversation_scenario("get_conversation"),
         "search-conversations.json": await _conversation_scenario(

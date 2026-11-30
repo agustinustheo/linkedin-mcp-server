@@ -33,6 +33,7 @@ a page-owning collaborator.
 | `job_policy` | `ApplyType`, `EASY_APPLY_DRAFT_LEFT`, `JOB_SEARCH_PATHS`, `JobsTrackerStage`, `RESULTS_PER_LINKEDIN_PAGE`, `SAFETY_REDIRECT_PATH`, `SAVED_JOBS_PAGE_SIZE`, `SAVED_JOBS_PATHS`, `SAVED_JOBS_URL`, `SCROLL_BUDGET_TOTAL`, `SCROLL_DEADLINE_MAX`, `SEARCH_TIMEOUT_FRACTION`, `WORLDWIDE_GEO_ID`, `apply_link_missing_section_error()`, `dropped_filters_section_error()`, `dropped_offset_section_error()`, `easy_apply_draft_section_error()`, `employer_apply_url()`, `label_similar_jobs()`, `lost_keywords_section_error()`, `missing_description_section_error()`, `no_matching_jobs_section_error()`, `parse_posting_title()`, `posting_state()`, `reaches_the_public_internet()`, `reconcile_search_references()`, `route()`, `same_job_search()` | `browser-free` |
 | `jobs` | `JobReader` | `browser-free` |
 | `link_metadata` | `PAGED_SEARCH_REFERENCE_CAP`, `RawReference`, `Reference`, `ReferenceKind`, `build_references()`, `choose_reference_text()`, `classify_link()`, `clean_heading()`, `clean_label()`, `dedupe_references()`, `derive_context()`, `normalize_reference()`, `normalize_url()` | `browser-free` |
+| `message_archive` | `CONVERSATION_LIST_URL`, `Conversation`, `DEFAULT_CONVERSATION_LIMIT`, `EXPORT_COLUMNS`, `MAX_CONVERSATION_LIMIT`, `Message`, `MessageArchiveReader`, `MessagingPayloadRecorder`, `Participant`, `StopReason`, `THREAD_URL`, `conversation_summary()`, `export_date()`, `export_rows()`, `folder_of()`, `is_messaging_payload()`, `parse_conversations()`, `parse_messages()`, `parse_participant()` | `page-owning` |
 | `message_sender` | `MessageSender` | `page-owning` |
 | `navigation` | `PageNavigator`, `WaitUntil` | `page-owning` |
 | `person` | `PersonReader` | `page-owning` |
@@ -53,7 +54,7 @@ a page-owning collaborator.
 - `content` -> `session`, `text`
 - `contracts` -> `identifiers`, `link_metadata`
 - `conversations` -> `content`, `identifiers`, `link_metadata`, `navigation`, `profile_page`, `session`, `text`
-- `extractor` -> `capture`, `company`, `connection_actions`, `content`, `contracts`, `conversations`, `feed`, `invitations`, `job_pages`, `job_policy`, `jobs`, `message_sender`, `navigation`, `person`, `posts`, `profile_page`, `session`, `text`
+- `extractor` -> `capture`, `company`, `connection_actions`, `content`, `contracts`, `conversations`, `feed`, `invitations`, `job_pages`, `job_policy`, `jobs`, `message_archive`, `message_sender`, `navigation`, `person`, `posts`, `profile_page`, `session`, `text`
 - `feed` -> `content`, `contracts`, `feed_payload`, `navigation`, `session`, `text`
 - `feed_payload` -> `link_metadata`
 - `fields` -> `capture`
@@ -63,6 +64,7 @@ a page-owning collaborator.
 - `job_policy` -> `identifiers`, `link_metadata`, `text`
 - `jobs` -> `capture`, `contracts`, `identifiers`, `job_pages`, `job_policy`, `link_metadata`, `navigation`, `search_urls`, `session`, `text`
 - `link_metadata` -> `identifiers`
+- `message_archive` -> `contracts`, `navigation`, `session`
 - `message_sender` -> `contracts`, `identifiers`, `navigation`, `session`
 - `navigation` -> `session`
 - `person` -> `capture`, `contracts`, `fields`, `identifiers`, `link_metadata`, `navigation`, `profile_page`, `search_pages`, `search_urls`, `session`, `text`
@@ -87,10 +89,12 @@ a page-owning collaborator.
 - `get_inbox`
 - `get_invitations`
 - `get_job_apply_url`
+- `get_message_history`
 - `get_my_profile`
 - `get_page_text`
 - `get_saved_jobs`
 - `get_sidebar_profiles`
+- `list_message_conversations`
 - `read_company`
 - `read_job`
 - `read_person`
@@ -112,6 +116,7 @@ a page-owning collaborator.
 - `_feed`
 - `_invitations`
 - `_jobs`
+- `_message_archive`
 - `_message_sender`
 - `_person`
 - `_posts`

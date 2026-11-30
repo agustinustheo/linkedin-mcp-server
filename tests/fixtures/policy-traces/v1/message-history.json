@@ -1,0 +1,513 @@
+{
+  "call": {
+    "arguments": {
+      "thread_id": "2-abcdefgh"
+    },
+    "method": "get_message_history"
+  },
+  "events": [
+    {
+      "call": "get_message_history",
+      "callback_id": "callback-1",
+      "event": "response",
+      "kind": "listener.add"
+    },
+    {
+      "call": "get_message_history",
+      "callback_id": "callback-2",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "get_message_history",
+      "extra": {
+        "target_url": "https://www.linkedin.com/messaging/thread/2-abcdefgh/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "get_message_history",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/messaging/thread/2-abcdefgh/",
+      "requested_url": "https://www.linkedin.com/messaging/thread/2-abcdefgh/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "get_message_history",
+      "count": 1,
+      "event": "response",
+      "kind": "listener.emit"
+    },
+    {
+      "call": "get_message_history",
+      "count": 1,
+      "event": "response",
+      "kind": "listener.emit"
+    },
+    {
+      "call": "get_message_history",
+      "description": "goto https://www.linkedin.com/messaging/thread/2-abcdefgh/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "get_message_history",
+      "extra": {
+        "target_url": "https://www.linkedin.com/messaging/thread/2-abcdefgh/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "get_message_history",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "get_message_history",
+      "callback_id": "callback-2",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "get_message_history",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "get_message_history",
+      "kind": "response.body.start",
+      "url": "https://www.linkedin.com/voyager/api/voyagerMessagingGraphQL/graphql?queryId=messengerMessages.policy&variables=(conversationUrn:2-abcdefgh)"
+    },
+    {
+      "call": "get_message_history",
+      "kind": "response.body.finish",
+      "url": "https://www.linkedin.com/voyager/api/voyagerMessagingGraphQL/graphql?queryId=messengerMessages.policy&variables=(conversationUrn:2-abcdefgh)"
+    },
+    {
+      "call": "get_message_history",
+      "kind": "response.body.start",
+      "url": "https://www.linkedin.com/voyager/api/voyagerMessagingGraphQL/graphql?queryId=messengerConversations.policy&variables=(conversationIds:List(2-abc))"
+    },
+    {
+      "call": "get_message_history",
+      "kind": "response.body.finish",
+      "url": "https://www.linkedin.com/voyager/api/voyagerMessagingGraphQL/graphql?queryId=messengerConversations.policy&variables=(conversationIds:List(2-abc))"
+    },
+    {
+      "call": "get_message_history",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "get_message_history",
+      "kind": "boundary.auth",
+      "result": null
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 3.894886007350806
+    },
+    {
+      "call": "get_message_history",
+      "kind": "evaluate",
+      "operation": "message_thread_scroll_top",
+      "program_digest": "37940f1a24a2"
+    },
+    {
+      "call": "get_message_history",
+      "count": 1,
+      "event": "response",
+      "kind": "listener.emit"
+    },
+    {
+      "call": "get_message_history",
+      "count": 1,
+      "event": "response",
+      "kind": "listener.emit"
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "response.body.start",
+      "url": "https://www.linkedin.com/voyager/api/voyagerMessagingGraphQL/graphql?queryId=messengerMessages.policy&variables=(conversationUrn:2-abcdefgh)"
+    },
+    {
+      "call": "get_message_history",
+      "kind": "response.body.finish",
+      "url": "https://www.linkedin.com/voyager/api/voyagerMessagingGraphQL/graphql?queryId=messengerMessages.policy&variables=(conversationUrn:2-abcdefgh)"
+    },
+    {
+      "call": "get_message_history",
+      "kind": "response.body.start",
+      "url": "https://www.linkedin.com/voyager/api/voyagerMessagingGraphQL/graphql?queryId=messengerConversations.policy&variables=(conversationIds:List(2-abc))"
+    },
+    {
+      "call": "get_message_history",
+      "kind": "response.body.finish",
+      "url": "https://www.linkedin.com/voyager/api/voyagerMessagingGraphQL/graphql?queryId=messengerConversations.policy&variables=(conversationIds:List(2-abc))"
+    },
+    {
+      "call": "get_message_history",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "get_message_history",
+      "kind": "boundary.auth",
+      "result": null
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 2.551428952077117
+    },
+    {
+      "call": "get_message_history",
+      "kind": "evaluate",
+      "operation": "message_thread_scroll_top",
+      "program_digest": "37940f1a24a2"
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "get_message_history",
+      "kind": "boundary.auth",
+      "result": null
+    },
+    {
+      "call": "get_message_history",
+      "kind": "evaluate",
+      "operation": "message_thread_scroll_top",
+      "program_digest": "37940f1a24a2"
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "get_message_history",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "get_message_history",
+      "kind": "boundary.auth",
+      "result": null
+    },
+    {
+      "call": "get_message_history",
+      "callback_id": "callback-3",
+      "event": "response",
+      "kind": "listener.remove"
+    }
+  ],
+  "result": {
+    "conversation": {
+      "categories": [
+        "INBOX",
+        "PRIMARY_INBOX"
+      ],
+      "folder": "INBOX",
+      "last_activity": "2025-10-09 08:53:20 UTC",
+      "participants": [
+        {
+          "name": "Self Member",
+          "url": "https://www.linkedin.com/in/me-self"
+        },
+        {
+          "name": "Ada Lovelace",
+          "url": "https://www.linkedin.com/in/ada-lovelace"
+        }
+      ],
+      "read": true,
+      "thread_id": "2-abcdefgh",
+      "title": "",
+      "unread_count": 0
+    },
+    "pagination": {
+      "messages": 5,
+      "reason": "complete",
+      "scrolls": 3
+    },
+    "rows": [
+      {
+        "ATTACHMENTS": "",
+        "CONTENT": "message 4",
+        "CONVERSATION ID": "2-abcdefgh",
+        "CONVERSATION TITLE": "",
+        "DATE": "2025-10-09 08:53:24 UTC",
+        "FOLDER": "INBOX",
+        "FROM": "Self Member",
+        "IS CONVERSATION DRAFT": "No",
+        "IS MESSAGE DRAFT": "No",
+        "RECIPIENT PROFILE URLS": "https://www.linkedin.com/in/ada-lovelace",
+        "SENDER PROFILE URL": "https://www.linkedin.com/in/me-self",
+        "SUBJECT": "",
+        "TO": "Ada Lovelace"
+      },
+      {
+        "ATTACHMENTS": "",
+        "CONTENT": "message 3",
+        "CONVERSATION ID": "2-abcdefgh",
+        "CONVERSATION TITLE": "",
+        "DATE": "2025-10-09 08:53:23 UTC",
+        "FOLDER": "INBOX",
+        "FROM": "Ada Lovelace",
+        "IS CONVERSATION DRAFT": "No",
+        "IS MESSAGE DRAFT": "No",
+        "RECIPIENT PROFILE URLS": "https://www.linkedin.com/in/me-self",
+        "SENDER PROFILE URL": "https://www.linkedin.com/in/ada-lovelace",
+        "SUBJECT": "",
+        "TO": "Self Member"
+      },
+      {
+        "ATTACHMENTS": "",
+        "CONTENT": "message 2",
+        "CONVERSATION ID": "2-abcdefgh",
+        "CONVERSATION TITLE": "",
+        "DATE": "2025-10-09 08:53:22 UTC",
+        "FOLDER": "INBOX",
+        "FROM": "Self Member",
+        "IS CONVERSATION DRAFT": "No",
+        "IS MESSAGE DRAFT": "No",
+        "RECIPIENT PROFILE URLS": "https://www.linkedin.com/in/ada-lovelace",
+        "SENDER PROFILE URL": "https://www.linkedin.com/in/me-self",
+        "SUBJECT": "",
+        "TO": "Ada Lovelace"
+      },
+      {
+        "ATTACHMENTS": "",
+        "CONTENT": "message 1",
+        "CONVERSATION ID": "2-abcdefgh",
+        "CONVERSATION TITLE": "",
+        "DATE": "2025-10-09 08:53:21 UTC",
+        "FOLDER": "INBOX",
+        "FROM": "Ada Lovelace",
+        "IS CONVERSATION DRAFT": "No",
+        "IS MESSAGE DRAFT": "No",
+        "RECIPIENT PROFILE URLS": "https://www.linkedin.com/in/me-self",
+        "SENDER PROFILE URL": "https://www.linkedin.com/in/ada-lovelace",
+        "SUBJECT": "",
+        "TO": "Self Member"
+      },
+      {
+        "ATTACHMENTS": "",
+        "CONTENT": "message 0",
+        "CONVERSATION ID": "2-abcdefgh",
+        "CONVERSATION TITLE": "",
+        "DATE": "2025-10-09 08:53:20 UTC",
+        "FOLDER": "INBOX",
+        "FROM": "Self Member",
+        "IS CONVERSATION DRAFT": "No",
+        "IS MESSAGE DRAFT": "No",
+        "RECIPIENT PROFILE URLS": "https://www.linkedin.com/in/ada-lovelace",
+        "SENDER PROFILE URL": "https://www.linkedin.com/in/me-self",
+        "SUBJECT": "",
+        "TO": "Ada Lovelace"
+      }
+    ],
+    "thread_id": "2-abcdefgh",
+    "url": "https://www.linkedin.com/messaging/thread/2-abcdefgh/"
+  },
+  "scenario": "get_message_history",
+  "schema_version": 1
+}
