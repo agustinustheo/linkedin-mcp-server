@@ -60,6 +60,8 @@ def _make_mock_extractor(result: dict) -> MagicMock:
     mock.get_my_profile = AsyncMock(return_value=result)
     mock.search_companies = AsyncMock(return_value=result)
     mock.get_invitations = AsyncMock(return_value=result)
+    mock.list_message_conversations = AsyncMock(return_value=result)
+    mock.get_message_history = AsyncMock(return_value=result)
     mock.search_posts = AsyncMock(return_value=result)
     mock.get_company_employees = AsyncMock(return_value=result)
     mock.extract_page = AsyncMock(
@@ -77,6 +79,7 @@ _TOOL_MODULES = (
     "feed",
     "post",
     "invitation",
+    "message_archive",
 )
 
 
@@ -312,6 +315,8 @@ _A_VALID_CALL = [
     ("person", "get_sidebar_profiles", {"linkedin_username": "alice"}),
     ("invitation", "get_received_invitations", {}),
     ("invitation", "get_sent_invitations", {}),
+    ("message_archive", "list_message_conversations", {}),
+    ("message_archive", "get_message_history", {"thread_id": "2-abc12345"}),
     ("person", "get_my_profile", {}),
     ("company", "get_company_profile", {"company_name": "anthropic"}),
     ("company", "get_company_posts", {"company_name": "anthropic"}),
