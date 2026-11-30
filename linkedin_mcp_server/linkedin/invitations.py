@@ -104,14 +104,46 @@ const entityAnchors = (root) =>
   [...root.querySelectorAll(ENTITY_SELECTOR)].filter((a) => entityKey(a));
 """
 
-_READ_CARDS_JS = (
-    "() => {"
-    + _ENTITY_JS
-    + r"""
+# "People you may know" cards link one member each, as invitation cards do, so
+# a list that shows them (reported for an empty received list) would read them
+# as invitations, and a caller "accepting" one with connect_with_person would
+# send an invitation instead. Measured in November 2026 on /mynetwork/grow/
+# and the received list: every suggestion card holds a connect button keyed
+# ``componentkey="ConnectButton..."`` and a ``person-plus`` icon; no received
+# invitation card holds either (those carry ``urn:li:invitation:`` keys).
+# Neither is text, so the check does not depend on the page language. A card
+# is the largest ancestor of its link that links no other entity, the same
+# boundary the reader splits on. Only the received list is filtered: the sent
+# list's cards were not measured, and its pending button may share the
+# component.
+_SUGGESTION_JS = r"""
+const SUGGESTION_MARK = '[componentkey^="ConnectButton"], svg[id^="person-plus"]';
+const cardRoot = (anchor) => {
+  const own = entityKey(anchor);
+  let el = anchor;
+  while (
+    el.parentElement && el.parentElement.tagName !== 'MAIN' &&
+    [...el.parentElement.querySelectorAll(ENTITY_SELECTOR)].every((b) => {
+      const key = entityKey(b);
+      return !key || key === own;
+    })
+  ) el = el.parentElement;
+  return el;
+};
+const isSuggestion = (anchor) => !!cardRoot(anchor).querySelector(SUGGESTION_MARK);
+const listedEntityAnchors = (root) =>
+  entityAnchors(root).filter((a) => !isSuggestion(a));
+const unlistedEntityAnchors = (root) => entityAnchors(root).filter(isSuggestion);
+"""
+
+_READ_CARDS_BODY = r"""
   const main = document.querySelector('main');
   if (!main) return [];
-  const anchors = entityAnchors(main);
+  const anchors = listedEntityAnchors(main);
   if (!anchors.length) return [];
+  // Text around a suggestion is never part of an invitation's entry.
+  const unlisted = unlistedEntityAnchors(main);
+  const holdsUnlisted = (el) => unlisted.some((a) => el.contains(a));
   const keysIn = (el, own) => new Set(own.filter((a) => el.contains(a)).map(entityKey));
   const cards = [];
   const split = (container, own) => {
@@ -119,12 +151,15 @@ _READ_CARDS_JS = (
     for (const kid of container.children) {
       const inside = own.filter((a) => kid.contains(a));
       const keys = keysIn(kid, inside);
-      if (keys.size > 1) {
+      const mixed = holdsUnlisted(kid);
+      if (keys.size > 1 || (keys.size === 1 && mixed)) {
         current = null;
         split(kid, inside);
       } else if (keys.size === 1) {
         current = { key: [...keys][0], parts: [kid] };
         cards.push(current);
+      } else if (mixed) {
+        current = null;
       } else if (current) {
         current.parts.push(kid);
       }
@@ -138,7 +173,9 @@ _READ_CARDS_JS = (
   } else {
     // One invitation: the common ancestor is inside its card, so the card is
     // read from the highest ancestor below <main> that still holds it alone.
-    while (root.parentElement && root.parentElement !== main) root = root.parentElement;
+    while (
+      root.parentElement && root.parentElement !== main && !holdsUnlisted(root.parentElement)
+    ) root = root.parentElement;
     cards.push({ key: entityKey(anchors[0]), parts: [root] });
   }
   return cards.map((card) => ({
@@ -146,29 +183,39 @@ _READ_CARDS_JS = (
     text: card.parts.map((p) => (p.innerText || '').trim()).filter(Boolean).join('\n'),
   }));
 }"""
-)
 
-_SCROLL_LAST_CARD_JS = (
-    "() => {"
-    + _ENTITY_JS
-    + r"""
+_SCROLL_LAST_CARD_BODY = r"""
   const main = document.querySelector('main');
   if (!main) return false;
-  const anchors = entityAnchors(main);
+  const anchors = listedEntityAnchors(main);
   if (!anchors.length) return false;
   anchors[anchors.length - 1].scrollIntoView({ block: 'end' });
   return true;
 }"""
-)
 
-_HAS_CARD_JS = (
-    "() => {"
-    + _ENTITY_JS
-    + r"""
+_HAS_CARD_BODY = r"""
   const main = document.querySelector('main');
-  return !!main && entityAnchors(main).length > 0;
+  return !!main && listedEntityAnchors(main).length > 0;
 }"""
-)
+
+
+def _page_script(body: str, direction: InvitationDirection) -> str:
+    """*body* as a function expression over the cards *direction* lists."""
+    if direction == "received":
+        listed = _SUGGESTION_JS
+    else:
+        listed = (
+            "const listedEntityAnchors = entityAnchors;\n"
+            "const unlistedEntityAnchors = () => [];\n"
+        )
+    return "() => {" + _ENTITY_JS + listed + body
+
+
+_READ_CARDS_JS = {d: _page_script(_READ_CARDS_BODY, d) for d in ("received", "sent")}
+_SCROLL_LAST_CARD_JS = {
+    d: _page_script(_SCROLL_LAST_CARD_BODY, d) for d in ("received", "sent")
+}
+_HAS_CARD_JS = {d: _page_script(_HAS_CARD_BODY, d) for d in ("received", "sent")}
 
 
 def _reference(key: str, text: str, direction: InvitationDirection) -> Reference | None:
@@ -264,7 +311,7 @@ class InvitationsReader:
                 guard,
                 url,
                 self._session.page.wait_for_function(
-                    _HAS_CARD_JS, timeout=_FIRST_CARD_TIMEOUT_MS
+                    _HAS_CARD_JS[direction], timeout=_FIRST_CARD_TIMEOUT_MS
                 ),
             )
         except PlaywrightTimeoutError:
@@ -275,7 +322,7 @@ class InvitationsReader:
         # list, and nothing would halt the next call.
         await self._guarded(guard, self._check_barriers(url))
 
-        cards = await self._interrupted(guard, url, self._read_cards())
+        cards = await self._interrupted(guard, url, self._read_cards(direction))
         reason: str | None = None
         section_errors: dict[str, dict[str, Any]] = {}
         scrolls = 0
@@ -323,14 +370,18 @@ class InvitationsReader:
             before = len(cards)
             try:
                 await self._interrupted(
-                    guard, url, self._session.run_on_linkedin(_SCROLL_LAST_CARD_JS)
+                    guard,
+                    url,
+                    self._session.run_on_linkedin(_SCROLL_LAST_CARD_JS[direction]),
                 )
                 # Merged, never replaced: a page that changed under the batch
                 # (a rate-limit page, a challenge) renders no cards, and
                 # replacing would throw away every card already read.
                 cards = _merge(
                     cards,
-                    await self._interrupted(guard, url, self._await_batch(before)),
+                    await self._interrupted(
+                        guard, url, self._await_batch(direction, before)
+                    ),
                 )
                 await self._guarded(guard, self._check_barriers(url))
             except RateLimitError:
@@ -444,8 +495,8 @@ class InvitationsReader:
             halt_on_barrier(guard, e)
             raise
 
-    async def _read_cards(self) -> list[dict[str, str]]:
-        cards = await self._session.run_on_linkedin(_READ_CARDS_JS)
+    async def _read_cards(self, direction: InvitationDirection) -> list[dict[str, str]]:
+        cards = await self._session.run_on_linkedin(_READ_CARDS_JS[direction])
         if not isinstance(cards, list):
             return []
         # The same card can render twice while a batch replaces its placeholder.
@@ -459,11 +510,13 @@ class InvitationsReader:
             unique.append({"key": key, "text": _entry_text(card.get("text"))})
         return unique
 
-    async def _await_batch(self, before: int) -> list[dict[str, str]]:
+    async def _await_batch(
+        self, direction: InvitationDirection, before: int
+    ) -> list[dict[str, str]]:
         """Poll until more cards than *before* render, or the batch times out."""
         deadline = self._session.monotonic() + _BATCH_TIMEOUT_SECONDS
-        cards = await self._read_cards()
+        cards = await self._read_cards(direction)
         while len(cards) <= before and self._session.monotonic() < deadline:
             await self._session.delay(_BATCH_POLL_SECONDS)
-            cards = await self._read_cards()
+            cards = await self._read_cards(direction)
         return cards
