@@ -22,6 +22,32 @@ logger = logging.getLogger(__name__)
 
 ENV_FLAG = "LINKEDIN_MCP_DEBUG_CONNECTION_SIGNALS"
 ENV_DIR = "LINKEDIN_MCP_DEBUG_CONNECTION_DIR"
+# Also open the profile's More menu (never a menu item), dump it, press Escape.
+ENV_OPEN_MORE = "LINKEDIN_MCP_DEBUG_CONNECTION_OPEN_MORE"
+
+_MENU_JS = r"""
+(() => {
+  const describe = (el) => ({
+    tag: el.tagName.toLowerCase(),
+    href: el.getAttribute('href'),
+    ariaLabel: el.getAttribute('aria-label'),
+    role: el.getAttribute('role'),
+    componentkey: el.getAttribute('componentkey'),
+    text: (el.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 80),
+  });
+  const menus = [...document.querySelectorAll('[role="menu"]')];
+  const strip = (node) => {
+    const c = node.cloneNode(true);
+    c.querySelectorAll('script, style, img, code').forEach((n) => n.remove());
+    return c.outerHTML.slice(0, 60000);
+  };
+  return menus.map((m) => ({
+    inMain: !!m.closest('main'),
+    items: [...m.querySelectorAll('a, button, [role="menuitem"], [componentkey]')].map(describe),
+    html: strip(m),
+  }));
+})
+"""
 
 _MARKUP_JS = r"""
 ((username) => {
@@ -30,6 +56,7 @@ _MARKUP_JS = r"""
   const describe = (el) => ({
     tag: el.tagName.toLowerCase(),
     href: el.getAttribute('href'),
+    componentkey: el.getAttribute('componentkey'),
     ariaLabel: el.getAttribute('aria-label'),
     ariaExpanded: el.getAttribute('aria-expanded'),
     ariaDisabled: el.getAttribute('aria-disabled'),
@@ -58,8 +85,11 @@ _MARKUP_JS = r"""
   const inviteLike = [...document.querySelectorAll('a[href]')]
     .filter((a) => /invite|preload|connect/i.test(a.getAttribute('href')))
     .map(describe);
+  const invitationKeyed = [...document.querySelectorAll('[componentkey*="state:invitation"]')]
+    .map((el) => ({inMain: !!el.closest('main'), ...describe(el)}));
   return {
     url: location.href,
+    invitationKeyed,
     actionRootFound: !!root,
     actionRootControls: root ? [...root.querySelectorAll('a, button')].map(describe) : [],
     topCardControls: [...topCard.querySelectorAll('a, button')].map(describe).slice(0, 80),
@@ -81,6 +111,21 @@ async def dump_connection_signals(connection_actions: Any, username: str) -> Non
         signals = await connection_actions._read_action_signals(username)
         state = detect_connection_state(signals)
         markup = await connection_actions._session.run_on_linkedin(_MARKUP_JS, username)
+        menu = None
+        if os.environ.get(ENV_OPEN_MORE) and state == "follow_only":
+            opened = await connection_actions._open_more_menu()
+            try:
+                menu = {
+                    "opened": opened,
+                    "menus": await connection_actions._session.run_on_linkedin(
+                        _MENU_JS
+                    ),
+                    "signals_with_menu_open": (
+                        await connection_actions._read_action_signals(username)
+                    ).__dict__,
+                }
+            finally:
+                await connection_actions._press_escape()
         out_dir = Path(
             os.environ.get(ENV_DIR)
             or Path.home() / "Library/Logs/linkedin-mcp/connection-signals"
@@ -97,6 +142,7 @@ async def dump_connection_signals(connection_actions: Any, username: str) -> Non
                     "state": state,
                     "signals": signals.__dict__,
                     "markup": markup,
+                    "more_menu": menu,
                 },
                 indent=1,
                 ensure_ascii=False,
