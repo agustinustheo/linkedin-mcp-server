@@ -115,7 +115,7 @@ class LinkedInExtractor:
         allow_self_alias: bool = False,
     ) -> dict[str, Any]:
         """Read a person profile with configurable sections."""
-        result = await self._person.read_person(
+        return await self._person.read_person(
             username,
             requested,
             callbacks,
@@ -123,14 +123,6 @@ class LinkedInExtractor:
             main_profile_already_loaded=main_profile_already_loaded,
             allow_self_alias=allow_self_alias,
         )
-        # TEMPORARY read-only diagnostics (env-gated; see connection_debug).
-        # Only when the main profile was the last page read, so the DOM is
-        # still the profile's top card.
-        from linkedin_mcp_server.linkedin import connection_debug
-
-        if connection_debug.enabled() and set(requested) <= {"main_profile"}:
-            await connection_debug.dump_connection_signals(self._connection, username)
-        return result
 
     async def get_my_profile(
         self,
