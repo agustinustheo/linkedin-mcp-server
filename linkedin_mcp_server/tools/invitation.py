@@ -1,8 +1,9 @@
 """
-LinkedIn invitation manager reading tools.
+LinkedIn invitation manager tools.
 
-Read-only: these tools list invitations and never accept, ignore, withdraw or
-send one.
+The two list tools are read-only: they never accept, ignore, withdraw or send
+an invitation. withdraw_invitation is the one write, and withdraws exactly the
+invitation it names, at most once per call.
 """
 
 import logging
@@ -13,8 +14,9 @@ from fastmcp import Context, FastMCP
 from pydantic import Field
 
 from linkedin_mcp_server.config.schema import DEFAULT_TOOL_TIMEOUT_SECONDS
-from linkedin_mcp_server.core.pacing import paging_guard
+from linkedin_mcp_server.core.pacing import PagingRefusedError, paging_guard
 from linkedin_mcp_server.dependencies import get_ready_extractor, tool_errors
+from linkedin_mcp_server.linkedin.identifiers import normalize_person_identifier
 from linkedin_mcp_server.linkedin.invitations import (
     DEFAULT_INVITATION_LIMIT,
     MAX_INVITATION_LIMIT,
@@ -27,7 +29,7 @@ logger = logging.getLogger(__name__)
 def register_invitation_tools(
     mcp: FastMCP, *, tool_timeout: float = DEFAULT_TOOL_TIMEOUT_SECONDS
 ) -> None:
-    """Register the read-only invitation manager tools."""
+    """Register the invitation manager tools."""
 
     async def _list(
         ctx: Context,
@@ -155,3 +157,81 @@ def register_invitation_tools(
             should parse the raw text of each entry.
         """
         return await _list(ctx, "sent", "get_sent_invitations", offset, limit)
+
+    @mcp.tool(
+        timeout=tool_timeout,
+        title="Withdraw Invitation",
+        annotations={
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
+        tags={"person", "invitations", "actions"},
+    )
+    @tool_errors
+    async def withdraw_invitation(
+        ctx: Context,
+        profile_url: Annotated[str, Field(min_length=1, max_length=500)],
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """
+        Withdraw one pending connection invitation you sent.
+
+        A write: finds the member in your sent-invitations list (loading later
+        pages as needed), clicks Withdraw, confirms LinkedIn's dialog, then
+        reloads the list to verify the invitation is gone. One attempt per
+        call and never retried: if anything after the click goes wrong, the
+        call reports it and stops. LinkedIn may not let you invite the same
+        member again for up to three weeks. At any LinkedIn warning, limit,
+        CAPTCHA or checkpoint it stops without confirming.
+
+        Args:
+            ctx: FastMCP context for progress reporting
+            profile_url: The member's profile, as a full URL
+                (https://www.linkedin.com/in/slug/) or an /in/slug/ path or
+                the bare slug. Scheme, www, query and trailing slash are
+                ignored.
+            dry_run: When true, find the invitation and its Withdraw control
+                but click nothing (status dry_run). Default false.
+        Returns:
+            Dict with url (the sent list), profile_url (normalized), username,
+            status, reason (on every status except withdrawn), confirmed
+            (whether the confirmation was clicked) and, once the card was
+            found, entry (its text, including when it was sent) and control.
+            status is withdrawn (confirmed and verified gone), not_found (no
+            pending sent invitation to that member), rate_limited (LinkedIn
+            throttled or showed a limit warning), checkpoint (CAPTCHA,
+            checkpoint, security or restriction page), error (anything else;
+            see reason, and do not call again before checking the list when
+            confirmed is true) or dry_run.
+        """
+        username = normalize_person_identifier(profile_url)
+        guard = paging_guard()
+        try:
+            # Two list loads: one to find the card, one to verify it is gone.
+            guard.preflight("page", count=2)
+        except PagingRefusedError as e:
+            return {
+                "url": "https://www.linkedin.com/mynetwork/invitation-manager/sent/",
+                "profile_url": f"https://www.linkedin.com/in/{username}/",
+                "username": username,
+                "confirmed": False,
+                "status": "checkpoint" if guard.is_halted() else "rate_limited",
+                "reason": f"{e} Nothing was opened on LinkedIn.",
+            }
+        started = time.monotonic()
+        extractor = await get_ready_extractor(ctx, tool_name="withdraw_invitation")
+        logger.info(
+            "Withdrawing the sent invitation to %s (dry_run=%s)", username, dry_run
+        )
+        await ctx.report_progress(
+            progress=0, total=100, message="Finding the sent invitation"
+        )
+        result = await extractor.withdraw_invitation(
+            username,
+            dry_run=dry_run,
+            tool_timeout=max(0.0, tool_timeout - (time.monotonic() - started)),
+        )
+        await ctx.report_progress(progress=100, total=100, message="Complete")
+        return result

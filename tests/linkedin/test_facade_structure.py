@@ -57,6 +57,7 @@ PUBLIC_SIGNATURES = {
     "search_companies": "(self, keywords: 'str', *, page: 'int' = 1, max_pages: 'int' = 1, tool_timeout: 'float | None' = None) -> 'dict[str, Any]'",
     "search_conversations": "(self, keywords: 'str', limit: 'int' = 20) -> 'dict[str, Any]'",
     "archive_conversation": "(self, thread_id: 'str') -> 'dict[str, Any]'",
+    "withdraw_invitation": "(self, profile_url: 'str', *, dry_run: 'bool' = False, tool_timeout: 'float | None' = None) -> 'dict[str, Any]'",
     "search_jobs": "(self, keywords: 'str', location: 'str | None' = None, max_pages: 'int' = 3, date_posted: 'str | None' = None, job_type: 'str | None' = None, experience_level: 'str | None' = None, work_type: 'str | None' = None, easy_apply: 'bool' = False, sort_by: 'str | None' = None, tool_timeout: 'float' = 180.0, start: 'int' = 0) -> 'dict[str, Any]'",
     "search_people": "(self, keywords: 'str', location: 'str | None' = None, network: 'list[str] | None' = None, current_company: 'str | None' = None, connection_of: 'str | None' = None, *, page: 'int' = 1, max_pages: 'int' = 1, tool_timeout: 'float | None' = None) -> 'dict[str, Any]'",
     "search_posts": "(self, keywords: 'str', date_posted: 'str | None' = None, max_pages: 'int' = 3, content_type: 'str | None' = None, sort_by: 'str | None' = None) -> 'dict[str, Any]'",
@@ -88,6 +89,7 @@ DELEGATES = {
     "search_companies": ("_company", "search_companies"),
     "search_conversations": ("_conversations", "search_conversations"),
     "archive_conversation": ("_conversations", "archive_conversation"),
+    "withdraw_invitation": ("_withdrawer", "withdraw"),
     "search_jobs": ("_jobs", "search_jobs"),
     "search_people": ("_person", "search_people"),
     "search_posts": ("_posts", "search_posts"),
@@ -119,6 +121,7 @@ DELEGATE_CALLS = {
     "search_companies": "self._company.search_companies(keywords, page=page, max_pages=max_pages, tool_timeout=tool_timeout)",
     "search_conversations": "self._conversations.search_conversations(keywords, limit)",
     "archive_conversation": "self._conversations.archive_conversation(thread_id)",
+    "withdraw_invitation": "self._withdrawer.withdraw(profile_url, dry_run=dry_run, tool_timeout=tool_timeout)",
     "search_jobs": "self._jobs.search_jobs(keywords, location, max_pages, date_posted, job_type, experience_level, work_type, easy_apply, sort_by, tool_timeout, start)",
     "search_people": "self._person.search_people(keywords, location=location, network=network, current_company=current_company, connection_of=connection_of, page=page, max_pages=max_pages, tool_timeout=tool_timeout)",
     "search_posts": "self._posts.search_posts(keywords, date_posted=date_posted, max_pages=max_pages, content_type=content_type, sort_by=sort_by)",
@@ -139,6 +142,7 @@ FACADE_STATE = {
     "_message_sender",
     "_person",
     "_posts",
+    "_withdrawer",
 }
 
 PERMANENT_ALIASES = {

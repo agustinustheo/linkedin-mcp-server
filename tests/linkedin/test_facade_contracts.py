@@ -57,6 +57,7 @@ TOOL_DELEGATES = {
     "list_message_conversations": "list_message_conversations",
     "get_received_invitations": "get_invitations",
     "get_sent_invitations": "get_invitations",
+    "withdraw_invitation": "withdraw_invitation",
     "get_job_apply_url": "get_job_apply_url",
     "get_easy_apply_form": "get_easy_apply_form",
     "get_job_details": "read_job",
@@ -111,6 +112,7 @@ async def test_constructor_export_and_dependency_use_the_same_facade(monkeypatch
         "_jobs",
         "_message_archive",
         "_message_sender",
+        "_withdrawer",
         "_person",
         "_posts",
     }

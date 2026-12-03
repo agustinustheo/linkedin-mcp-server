@@ -103,6 +103,20 @@ def _archive(arguments: Mapping[str, Any]) -> str:
     return f"Archive {_thread(arguments, normalize_thread_id)}?"
 
 
+def _withdraw(arguments: Mapping[str, Any]) -> str | None:
+    try:
+        if _BOOL.validate_python(arguments.get("dry_run", False)) is True:
+            return None
+    except ValidationError:
+        pass
+    person = _named(arguments.get("profile_url"), normalize_person_identifier)
+    return (
+        f"Withdraw the pending connection invitation to LinkedIn profile "
+        f"{person}? LinkedIn may not let you invite them again for up to three "
+        "weeks."
+    )
+
+
 def _dismiss(arguments: Mapping[str, Any]) -> str:
     job = _named(arguments.get("job_id"), normalize_job_id)
     return f"Dismiss LinkedIn job {job} from job search? LinkedIn offers no undo."
@@ -114,6 +128,7 @@ PROMPTS: dict[str, Callable[[Mapping[str, Any]], str | None]] = {
     "reply_to_conversation": _reply,
     "archive_conversation": _archive,
     "dismiss_job": _dismiss,
+    "withdraw_invitation": _withdraw,
 }
 
 

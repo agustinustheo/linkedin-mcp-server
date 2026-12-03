@@ -18,6 +18,7 @@ from linkedin_mcp_server.linkedin.contracts import (
 )
 from linkedin_mcp_server.linkedin.conversations import ConversationReader
 from linkedin_mcp_server.linkedin.feed import FeedReader
+from linkedin_mcp_server.linkedin.invitation_withdraw import InvitationWithdrawer
 from linkedin_mcp_server.linkedin.invitations import (
     InvitationDirection,
     InvitationsReader,
@@ -75,6 +76,7 @@ class LinkedInExtractor:
             session, navigator, content, profile_page
         )
         self._invitations = InvitationsReader(session, navigator)
+        self._withdrawer = InvitationWithdrawer(session, navigator, self._invitations)
         self._message_archive = MessageArchiveReader(session, navigator)
 
     async def get_page_text(self) -> str:
@@ -262,6 +264,18 @@ class LinkedInExtractor:
         """Read the received or sent invitation list without acting on it."""
         return await self._invitations.list_invitations(
             direction, offset=offset, limit=limit, tool_timeout=tool_timeout
+        )
+
+    async def withdraw_invitation(
+        self,
+        profile_url: str,
+        *,
+        dry_run: bool = False,
+        tool_timeout: float | None = None,
+    ) -> dict[str, Any]:
+        """Withdraw one pending sent invitation, verified by reloading the list."""
+        return await self._withdrawer.withdraw(
+            profile_url, dry_run=dry_run, tool_timeout=tool_timeout
         )
 
     async def search_posts(

@@ -270,6 +270,15 @@ class PagingGuard:
         self._save_state()
         logger.warning("LinkedIn paused for %ds after it throttled", seconds)
 
+    def is_halted(self) -> bool:
+        """Whether a checkpoint, CAPTCHA or restriction halt is in force now.
+
+        Tells a refusal from :meth:`check_pause` that a halt caused apart from
+        one a throttle cooldown caused, without reading its message.
+        """
+        self._load_state()
+        return self.clock() < self._halted_until
+
     def note_barrier(self, reason: str) -> None:
         """Halt everything after a checkpoint, CAPTCHA, sign-in wall or restriction."""
         self._halted_until = self.clock() + BARRIER_HALT_SECONDS

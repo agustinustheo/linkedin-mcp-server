@@ -674,6 +674,10 @@ def semantic_program_id(program: str) -> str:
     compact = " ".join(program.split())
     checks = (
         ("performance.timeOrigin", "document_origin"),
+        # The withdraw programs carry the generic entity markers too.
+        ("const managerAnchors = (el)", "withdraw_control"),
+        ("fields: d.querySelectorAll", "withdraw_dialog"),
+        ('[aria-live="assertive"]', "withdraw_alerts"),
         # Ahead of the generic profile-link marker, which all three contain.
         ("const split = (container, own)", "invitation_cards"),
         ("panes[0].scrollTop = 0", "message_thread_scroll_top"),

@@ -123,6 +123,10 @@
       "send_message": {
         "coroutine": true,
         "signature": "(self, linkedin_username: 'str', message: 'str', *, confirm_send: 'bool', profile_urn: 'str | None' = None) -> 'dict[str, Any]'"
+      },
+      "withdraw_invitation": {
+        "coroutine": true,
+        "signature": "(self, profile_url: 'str', *, dry_run: 'bool' = False, tool_timeout: 'float | None' = None) -> 'dict[str, Any]'"
       }
     },
     "tool_methods": [
@@ -151,7 +155,8 @@
       "search_jobs",
       "search_people",
       "search_posts",
-      "send_message"
+      "send_message",
+      "withdraw_invitation"
     ],
     "tool_schemas": {
       "archive_conversation": {
@@ -1091,6 +1096,32 @@
             "linkedin_username",
             "message",
             "confirm_send"
+          ],
+          "type": "object"
+        },
+        "output": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "withdraw_invitation": {
+        "input": {
+          "additionalProperties": false,
+          "properties": {
+            "dry_run": {
+              "default": false,
+              "description": "When true, find the invitation and its Withdraw control\nbut click nothing (status dry_run). Default false.",
+              "type": "boolean"
+            },
+            "profile_url": {
+              "description": "The member's profile, as a full URL\n(https://www.linkedin.com/in/slug/) or an /in/slug/ path or\nthe bare slug. Scheme, www, query and trailing slash are\nignored.",
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "profile_url"
           ],
           "type": "object"
         },

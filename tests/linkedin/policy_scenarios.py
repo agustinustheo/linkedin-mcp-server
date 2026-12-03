@@ -1076,6 +1076,148 @@ async def _invitations_scenario(
     )
 
 
+_WITHDRAW_ALLOWED = _COMMON_ALLOWED | {"handle.click", "locator.element_handle"}
+_WITHDRAW_TARGET = 12
+_WITHDRAW_CONTROL = {
+    "state": "marked",
+    "text": "Member 12\nHeadline 12\nSent 2 months ago\nWithdraw",
+    "control": {"tag": "a", "path": "/mynetwork/invitation-manager/sent/"},
+}
+#: The confirmation as measured: a dismiss, Cancel and the primary Withdraw.
+WITHDRAW_CONFIRMATION = {
+    "dialogs": 1,
+    "lang": "en",
+    "buttons": 3,
+    "frames": 0,
+    "premium": 0,
+    "fields": 0,
+    "text": "Withdraw invitation\nIf you withdraw now, you won't be able to "
+    "resend to Member 12 for up to 3 weeks.\nCancel\nWithdraw",
+}
+
+
+def _sent_cards(indices: Any) -> list[dict[str, str]]:
+    return [
+        {"key": f"/in/member-{i}/", "text": f"Member {i}\nHeadline {i}\nWithdraw"}
+        for i in indices
+    ]
+
+
+def _walk_reads(batches: list[list[int]]) -> list[Any]:
+    """Card reads for a walk whose scrolls render *batches* in turn.
+
+    A batch no larger than the one before is a scroll that loaded nothing,
+    polled out to the batch timeout (one read, then sixteen polls).
+    """
+    reads: list[Any] = [_sent_cards(batches[0])]
+    for before, after in zip(batches, batches[1:]):
+        if len(after) > len(before):
+            reads.append(_sent_cards(after))
+        else:
+            reads.extend(_sent_cards(after) for _ in range(17))
+    return reads
+
+
+async def withdraw_invitation_scenario(
+    outcome: str = "withdrawn",
+    *,
+    dialog: dict[str, Any] | None = None,
+    control: dict[str, Any] | None = None,
+    find_batches: list[list[int]] | None = None,
+    verify_batches: list[list[int]] | None = None,
+    dialog_appears: bool = True,
+    dialog_closes: bool = True,
+    barrier_on_check: int | None = None,
+    barrier: BaseException | None = None,
+    dry_run: bool = False,
+    stop_after: str | None = None,
+) -> dict[str, Any]:
+    """Withdraw the invitation to member 12 from a scripted sent list.
+
+    The list holds members 0 to 13, ten rendered first and the rest after one
+    scroll. *stop_after* names the last step the call is expected to reach
+    (``find``, ``click``, ``dialog``, ``confirm``), so only the outcomes
+    that step consumes are scripted and ``assert_clean`` holds every
+    scenario to exactly the actions it should take. *barrier* is raised by
+    the *barrier_on_check*-th rate-limit check of the call.
+    """
+    recorder = TraceRecorder(f"withdraw_invitation__{outcome}", _WITHDRAW_ALLOWED)
+    clock = FakeClock(recorder)
+    page = _page(recorder)
+    full = list(range(14))
+    find_batches = find_batches or [full[:10], full]
+    reads = _walk_reads(find_batches)
+    steps = ("find", "mark", "click", "dialog", "confirm", "verify")
+    reach = steps.index(stop_after or "verify")
+    if reach >= steps.index("verify"):
+        remaining = [i for i in full if i != _WITHDRAW_TARGET]
+        reads += _walk_reads(
+            verify_batches or [remaining[:10], remaining, remaining, remaining]
+        )
+    page.script("evaluate:invitation_cards", *reads)
+    scrolls = len(find_batches) - 1
+    if reach >= steps.index("verify"):
+        scrolls += len(verify_batches or [0, 0, 0, 0]) - 1
+    page.script("evaluate:invitation_scroll_last_card", *([True] * scrolls))
+    if reach >= steps.index("mark"):
+        page.script("evaluate:withdraw_control", control or _WITHDRAW_CONTROL)
+    page.declare_locator("[data-linkedin-mcp-withdraw]", "withdraw_control")
+    page.declare_derived("withdraw_control", "first", "withdraw_control_first")
+    page.declare_locator("[data-linkedin-mcp-withdraw-confirm]", "withdraw_confirm")
+    page.declare_derived("withdraw_confirm", "first", "withdraw_confirm_first")
+    dialog_waits: list[Any] = []
+    if reach >= steps.index("dialog"):
+        dialog_waits.append(
+            None if dialog_appears else PlaywrightTimeoutError("no dialog")
+        )
+        if dialog_appears:
+            page.script("evaluate:withdraw_dialog", dialog or WITHDRAW_CONFIRMATION)
+    if reach >= steps.index("confirm"):
+        dialog_waits.append(
+            None if dialog_closes else PlaywrightTimeoutError("still open")
+        )
+        if dialog_closes and barrier_on_check is None:
+            page.script("evaluate:withdraw_alerts", {"lang": "en", "text": ""})
+    if dialog_waits:
+        page.script("wait_for_selector:dialog", *dialog_waits)
+    # A stop closes an open dialog with Escape, never a button; it asks first.
+    if stop_after == "mark" and not dry_run:
+        page.script("dialog.count", 0)
+    elif stop_after in ("click", "dialog") or not dialog_closes:
+        page.script("dialog.count", 1)
+    page.declare_locator(
+        'dialog[open]:not(:has([contenteditable="true"])), '
+        '[role="dialog"]:not(:has([contenteditable="true"]))',
+        "dialog",
+    )
+    extractor = _extractor(page)
+    arguments: dict[str, Any] = {
+        "profile_url": "https://www.linkedin.com/in/member-12/"
+    }
+    if dry_run:
+        arguments["dry_run"] = True
+
+    checks = 0
+
+    async def rate_limit(_page: Any) -> None:
+        nonlocal checks
+        checks += 1
+        recorder.record("boundary.rate_limit")
+        if barrier is not None and checks == barrier_on_check:
+            raise barrier
+
+    async with boundaries(recorder, clock):
+        with (
+            patch.object(session_module, "detect_rate_limit", rate_limit),
+            recorder.context("withdraw_invitation"),
+        ):
+            result = await extractor.withdraw_invitation(**arguments)
+    page.assert_clean()
+    return recorder.trace(
+        {"method": "withdraw_invitation", "arguments": arguments}, result
+    )
+
+
 async def _single_capture_error_scenario() -> dict[str, Any]:
     recorder = TraceRecorder("read_job__capture_error", _COMMON_ALLOWED)
     clock = FakeClock(recorder)
@@ -1523,6 +1665,7 @@ TOOL_FACADE_METHODS = {
     "search_posts",
     "send_message",
     "reply_to_conversation",
+    "withdraw_invitation",
 }
 COMPATIBILITY_METHODS = {"get_page_text", "click_button_by_text"}
 
@@ -1610,6 +1753,12 @@ async def build_policy_traces() -> dict[str, dict[str, Any]]:
         ),
         "invitations-received-end.json": await _invitations_scenario(
             "received", offset=0, limit=50, batches=[10, 16, 16, 16]
+        ),
+        "invitation-withdraw.json": await withdraw_invitation_scenario(),
+        "invitation-withdraw-not-found.json": await withdraw_invitation_scenario(
+            "not_found",
+            find_batches=[[0, 1, 2], [0, 1, 2], [0, 1, 2]],
+            stop_after="find",
         ),
         "search-posts.json": await _single_capture_facade_scenario("search_posts"),
         "message-list.json": await _message_list_scenario(),

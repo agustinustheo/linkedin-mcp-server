@@ -89,6 +89,7 @@ Use code <strong>FOUNDING20</strong> for 20% off your first year. <a href="https
 | `get_sidebar_profiles` | Find recommended profile links, including people you may know. |
 | `get_received_invitations` | List pending invitations you received, page by page. Never accepts or ignores. |
 | `get_sent_invitations` | List pending invitations you sent, page by page. Never withdraws or sends. |
+| `withdraw_invitation` | Withdraw one pending invitation you sent, verified by reloading the list. |
 | `get_inbox` | List recent inbox conversations, with links to open individual threads. |
 | `get_conversation` | Read a conversation's messages using a LinkedIn username or thread ID. |
 | `search_conversations` | Search messages by keyword and return links to matching conversation threads. |
