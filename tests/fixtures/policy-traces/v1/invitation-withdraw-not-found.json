@@ -1,0 +1,528 @@
+{
+  "call": {
+    "arguments": {
+      "profile_url": "https://www.linkedin.com/in/member-12/"
+    },
+    "method": "withdraw_invitation"
+  },
+  "events": [
+    {
+      "call": "withdraw_invitation",
+      "callback_id": "callback-1",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "withdraw_invitation",
+      "extra": {
+        "target_url": "https://www.linkedin.com/mynetwork/invitation-manager/sent/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/mynetwork/invitation-manager/sent/",
+      "requested_url": "https://www.linkedin.com/mynetwork/invitation-manager/sent/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "withdraw_invitation",
+      "description": "goto https://www.linkedin.com/mynetwork/invitation-manager/sent/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "withdraw_invitation",
+      "extra": {
+        "target_url": "https://www.linkedin.com/mynetwork/invitation-manager/sent/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "withdraw_invitation",
+      "callback_id": "callback-1",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "arg": null,
+      "call": "withdraw_invitation",
+      "kind": "wait_for_function",
+      "operation": "invitation_card_ready",
+      "program_digest": "78c0a7e23933",
+      "timeout_ms": 10000
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "boundary.auth",
+      "result": null
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 3.894886007350806
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_scroll_last_card",
+      "program_digest": "96ab025872b4"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "boundary.auth",
+      "result": null
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_scroll_last_card",
+      "program_digest": "96ab025872b4"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "sleep",
+      "reason": "sleep",
+      "seconds": 0.5
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "evaluate",
+      "operation": "invitation_cards",
+      "program_digest": "605f6b966056"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "withdraw_invitation",
+      "kind": "boundary.auth",
+      "result": null
+    }
+  ],
+  "result": {
+    "confirmed": false,
+    "profile_url": "https://www.linkedin.com/in/member-12/",
+    "reason": "No pending sent invitation to this member among the 3 listed.",
+    "status": "not_found",
+    "url": "https://www.linkedin.com/mynetwork/invitation-manager/sent/",
+    "username": "member-12"
+  },
+  "scenario": "withdraw_invitation__not_found",
+  "schema_version": 1
+}

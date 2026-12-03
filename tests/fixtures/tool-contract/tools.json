@@ -1365,5 +1365,49 @@
       "type": "object"
     },
     "title": "Send Message"
+  },
+  {
+    "_meta": {
+      "fastmcp": {
+        "tags": [
+          "actions",
+          "invitations",
+          "person"
+        ]
+      }
+    },
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false
+    },
+    "description": "Withdraw one pending connection invitation you sent.\n\nA write: finds the member in your sent-invitations list (loading later\npages as needed), clicks Withdraw, confirms LinkedIn's dialog, then\nreloads the list to verify the invitation is gone. One attempt per\ncall and never retried: if anything after the click goes wrong, the\ncall reports it and stops. LinkedIn may not let you invite the same\nmember again for up to three weeks. At any LinkedIn warning, limit,\nCAPTCHA or checkpoint it stops without confirming.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "dry_run": {
+          "default": false,
+          "description": "When true, find the invitation and its Withdraw control\nbut click nothing (status dry_run). Default false.",
+          "type": "boolean"
+        },
+        "profile_url": {
+          "description": "The member's profile, as a full URL\n(https://www.linkedin.com/in/slug/) or an /in/slug/ path or\nthe bare slug. Scheme, www, query and trailing slash are\nignored.",
+          "maxLength": 500,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "profile_url"
+      ],
+      "type": "object"
+    },
+    "name": "withdraw_invitation",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "title": "Withdraw Invitation"
   }
 ]

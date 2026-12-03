@@ -73,6 +73,10 @@
       "description": "List pending connection invitations you sent, with an offset cursor. Read-only: never withdraws or sends"
     },
     {
+      "name": "withdraw_invitation",
+      "description": "Withdraw one pending connection invitation you sent, then reload the list to verify it is gone. Stops without confirming at any LinkedIn warning"
+    },
+    {
       "name": "get_company_profile",
       "description": "Extract comprehensive company information and details. About-section references may include a company_urn entry carrying the numeric id LinkedIn's people-search uses in its currentCompany URL facet."
     },

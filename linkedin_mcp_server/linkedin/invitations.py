@@ -17,8 +17,9 @@ Each load and each batch goes through the process-wide
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
 from typing import Any, Literal
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
@@ -241,6 +242,29 @@ def _merge(
     return known + [card for card in latest if card["key"] not in seen]
 
 
+def same_entity(key: str, other: str) -> bool:
+    """Whether two ``/in/<slug>/`` style keys name the same member or page.
+
+    Compared percent-decoded and case-folded, since LinkedIn serves the same
+    profile under any case of its slug and may encode non-ASCII ones.
+    """
+
+    def canonical(value: str) -> str:
+        return unquote(value).strip("/").casefold()
+
+    return canonical(key) == canonical(other)
+
+
+@dataclass
+class _Walk:
+    """What one load-and-scroll of a list read, before it is windowed."""
+
+    cards: list[dict[str, str]]
+    reason: str
+    section_errors: dict[str, dict[str, Any]] = field(default_factory=dict)
+    card_seen: bool = True
+
+
 def _entry_text(raw: Any) -> str:
     """One entry's text with no blank line inside it.
 
@@ -294,9 +318,85 @@ class InvitationsReader:
         """
         guard = guard or paging_guard()
         url = INVITATION_MANAGER_URLS[direction]
+        walk = await self._walk(
+            direction,
+            wanted=offset + limit,
+            offset=offset,
+            guard=guard,
+            tool_timeout=tool_timeout,
+        )
+        cards, reason, section_errors = walk.cards, walk.reason, walk.section_errors
+        wanted = offset + limit
+        card_seen = walk.card_seen
+
+        window = cards[offset:wanted]
+        references = [
+            ref
+            for card in window
+            if (ref := _reference(card["key"], card["text"], direction)) is not None
+        ]
+        if reason == "depth_limit":
+            section_errors["invitations"] = {
+                "error_type": "depth_limit",
+                "error_message": (
+                    f"Only the first {len(cards)} invitations could be loaded "
+                    f"within this call's batch and time limits, so offset "
+                    f"{offset} is out of reach. LinkedIn offers no way to start "
+                    "the list further down."
+                ),
+            }
+        if not card_seen and not cards and reason == "complete":
+            section_errors["invitations"] = {
+                "error_type": "no_invitations_seen",
+                "error_message": (
+                    "No invitation appeared within "
+                    f"{_FIRST_CARD_TIMEOUT_MS // 1000} seconds. The list is most "
+                    "likely empty, but a page slow to load reads the same way."
+                ),
+            }
+        exhausted = reason in {"complete", "depth_limit"}
+        next_offset = offset + len(window)
+        result: dict[str, Any] = {
+            "url": url,
+            "sections": (
+                {"invitations": "\n\n".join(card["text"] for card in window)}
+                if window
+                else {}
+            ),
+            "pagination": {
+                "offset": offset,
+                "returned": len(window),
+                "loaded": len(cards),
+                "next_offset": None if exhausted else next_offset,
+                "reason": reason,
+            },
+        }
+        if references:
+            result["references"] = {"invitations": references}
+        if section_errors:
+            result["section_errors"] = section_errors
+        return result
+
+    async def _walk(
+        self,
+        direction: InvitationDirection,
+        *,
+        wanted: int,
+        offset: int,
+        guard: PagingGuard,
+        tool_timeout: float | None,
+        until_key: str | None = None,
+    ) -> _Walk:
+        """Load the list and scroll until *wanted* cards, or *until_key*, loaded.
+
+        ``reason`` is that of :meth:`list_invitations`, or ``found`` once a
+        card whose key matches *until_key* (see :func:`same_entity`) is on
+        the page; the walk then stops with that card rendered, so a caller
+        can act on it without loading anything more.
+        """
+        url = INVITATION_MANAGER_URLS[direction]
         started = self._session.monotonic()
         budget = None if tool_timeout is None else tool_timeout * _TIMEOUT_FRACTION
-        wanted = offset + limit
 
         await guard.before_load("page")
         throttled_before = throttle.throttled_count()
@@ -332,6 +432,11 @@ class InvitationsReader:
                 guard.note_throttled(throttle.throttled_retry_after())
                 section_errors["invitations"] = rate_limited_section_error()
                 reason = "throttled"
+                break
+            if until_key is not None and any(
+                same_entity(card["key"], until_key) for card in cards
+            ):
+                reason = "found"
                 break
             if len(cards) >= wanted:
                 reason = "limit"
@@ -402,53 +507,7 @@ class InvitationsReader:
                 break
             empty_batches = empty_batches + 1 if len(cards) <= before else 0
 
-        window = cards[offset:wanted]
-        references = [
-            ref
-            for card in window
-            if (ref := _reference(card["key"], card["text"], direction)) is not None
-        ]
-        if reason == "depth_limit":
-            section_errors["invitations"] = {
-                "error_type": "depth_limit",
-                "error_message": (
-                    f"Only the first {len(cards)} invitations could be loaded "
-                    f"within this call's batch and time limits, so offset "
-                    f"{offset} is out of reach. LinkedIn offers no way to start "
-                    "the list further down."
-                ),
-            }
-        if not card_seen and not cards and reason == "complete":
-            section_errors["invitations"] = {
-                "error_type": "no_invitations_seen",
-                "error_message": (
-                    "No invitation appeared within "
-                    f"{_FIRST_CARD_TIMEOUT_MS // 1000} seconds. The list is most "
-                    "likely empty, but a page slow to load reads the same way."
-                ),
-            }
-        exhausted = reason in {"complete", "depth_limit"}
-        next_offset = offset + len(window)
-        result: dict[str, Any] = {
-            "url": url,
-            "sections": (
-                {"invitations": "\n\n".join(card["text"] for card in window)}
-                if window
-                else {}
-            ),
-            "pagination": {
-                "offset": offset,
-                "returned": len(window),
-                "loaded": len(cards),
-                "next_offset": None if exhausted else next_offset,
-                "reason": reason,
-            },
-        }
-        if references:
-            result["references"] = {"invitations": references}
-        if section_errors:
-            result["section_errors"] = section_errors
-        return result
+        return _Walk(cards, reason or "error", section_errors, card_seen)
 
     def _raise_unless_on_the_list(self, direction: InvitationDirection) -> None:
         """Refuse a landing that is not the requested invitation list.
