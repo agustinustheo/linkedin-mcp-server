@@ -18,7 +18,7 @@ a page-owning collaborator.
 | `__init__` | _(no public definitions)_ | `browser-free` |
 | `capture` | `CaptureMode`, `CapturePlan`, `OverlayRootNotFoundError`, `RATE_LIMIT_RETRY_DELAY`, `SectionCapture`, `capture_plan_for_url()` | `page-owning` |
 | `company` | `CompanyReader` | `browser-free` |
-| `connection` | `ActionSignals`, `ConnectionState`, `detect_connection_state()` | `browser-free` |
+| `connection` | `ActionSignals`, `ConnectionState`, `detect_connection_state()`, `offers_connect()` | `browser-free` |
 | `connection_actions` | `ACTION_SIGNALS_JS`, `CLICK_INCOMING_ACCEPT_JS`, `ConnectionActions`, `INVITATION_PENDING_JS`, `OPEN_MORE_BUTTON_JS`, `ReadMainProfile`, `SENT_INVITATIONS_URL` | `page-owning` |
 | `connection_debug` | `ENV_DIR`, `ENV_FLAG`, `ENV_OPEN_MORE`, `dump_connection_signals()`, `enabled()` | `browser-free` |
 | `content` | `PageContentReader` | `page-owning` |

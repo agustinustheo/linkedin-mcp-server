@@ -79,6 +79,8 @@ def _signals(
     labeled_action: bool = False,
     labeled_anchor: bool = False,
     incoming_row: bool = False,
+    connect_control: bool = False,
+    pending_control: bool = False,
 ) -> ActionSignals:
     return ActionSignals(
         has_invite_anchor=invite,
@@ -87,6 +89,15 @@ def _signals(
         has_labeled_action_button=labeled_action,
         has_labeled_action_anchor=labeled_anchor,
         has_incoming_action_row=incoming_row,
+        has_connect_control=connect_control,
+        has_pending_control=pending_control,
+    )
+
+
+def _not_on_sent_list(actions: ConnectionActions):
+    """The sent-invitations list does not name the target."""
+    return patch.object(
+        actions, "_invitation_is_pending", new_callable=AsyncMock, return_value=False
     )
 
 
@@ -168,7 +179,7 @@ class TestConnectWithPerson:
     @pytest.mark.parametrize(
         ("retry_signals", "state"),
         [
-            (_signals(labeled_anchor=True), "pending"),
+            (_signals(labeled_anchor=True, pending_control=True), "pending"),
             (_signals(compose=True), "already_connected"),
         ],
         ids=["pending", "accepted-meanwhile"],
@@ -468,6 +479,7 @@ class TestConnectWithPerson:
         actions = _actions(mock_page, _reads(text))
 
         with (
+            _not_on_sent_list(actions),
             patch.object(
                 actions,
                 "_read_action_signals",
@@ -513,6 +525,7 @@ class TestConnectWithPerson:
         actions = _actions(mock_page, _reads(text))
 
         with (
+            _not_on_sent_list(actions),
             patch.object(
                 actions,
                 "_read_action_signals",
@@ -562,6 +575,7 @@ class TestConnectWithPerson:
         actions = _actions(mock_page, _reads(text))
 
         with (
+            _not_on_sent_list(actions),
             patch.object(
                 actions,
                 "_read_action_signals",
@@ -593,9 +607,9 @@ class TestConnectWithPerson:
         mock_submit.assert_not_awaited()
 
     async def test_returns_pending(self, mock_page):
-        """Profile with a pending invitation: detected via labeled <a> in
-        the action root. Returns status='pending' without firing the
-        deeplink (LinkedIn would only show 'already invited' anyway)."""
+        """Profile with a pending invitation: LinkedIn's Pending control
+        (componentkey ``…state:invitation:…_pending``) in the action root.
+        Returns status='pending' without firing the deeplink."""
         text = "Frank\n\n· 3rd\n\nFounder\n\nMessage\nPending\nMore\n"
         actions = _actions(mock_page, _reads(text))
 
@@ -604,7 +618,9 @@ class TestConnectWithPerson:
                 actions,
                 "_read_action_signals",
                 new_callable=AsyncMock,
-                return_value=_signals(compose=True, labeled_anchor=True),
+                return_value=_signals(
+                    compose=True, labeled_anchor=True, pending_control=True
+                ),
             ),
             patch.object(
                 PageNavigator, "_navigate_to_page", new_callable=AsyncMock
@@ -623,6 +639,9 @@ class TestConnectWithPerson:
             patch.object(
                 actions, "_click_incoming_accept", new_callable=AsyncMock
             ) as mock_accept,
+            patch.object(
+                actions, "_invitation_is_pending", new_callable=AsyncMock
+            ) as mock_sent_list,
         ):
             result = await actions.connect_with_person("testuser")
 
@@ -633,6 +652,115 @@ class TestConnectWithPerson:
         mock_submit.assert_not_awaited()
         mock_open_more.assert_not_awaited()
         mock_accept.assert_not_awaited()
+        mock_sent_list.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        ("on_sent_list", "status"),
+        [(True, "pending"), (False, "connect_unavailable")],
+        ids=["listed-as-sent", "not-listed"],
+    )
+    async def test_unkeyed_labeled_anchor_is_not_pending_by_itself(
+        self, mock_page, on_sent_list, status
+    ):
+        """Regression (2026-12-02): a labeled <a> in the action root used to
+        mean Pending, but LinkedIn renders Connect as one too. Without a
+        recognised key, Pending needs the sent-invitations list; either way
+        nothing is sent."""
+        text = "Rudy\n\n· 2nd\n\nEngineer\n\nConnect\nMessage\nMore\n"
+        actions = _actions(mock_page, _reads(text))
+
+        with (
+            patch.object(
+                actions,
+                "_read_action_signals",
+                new_callable=AsyncMock,
+                return_value=_signals(compose=True, labeled_anchor=True),
+            ),
+            patch.object(
+                actions,
+                "_invitation_is_pending",
+                new_callable=AsyncMock,
+                return_value=on_sent_list,
+            ) as mock_sent_list,
+            patch.object(
+                PageNavigator, "_navigate_to_page", new_callable=AsyncMock
+            ) as mock_nav,
+            patch.object(
+                actions,
+                "_submit_invite_dialog",
+                new_callable=AsyncMock,
+                return_value=(True, False, None),
+            ) as mock_submit,
+        ):
+            result = await actions.connect_with_person("testuser")
+
+        assert result["status"] == status
+        mock_sent_list.assert_awaited_once_with("testuser")
+        mock_nav.assert_not_awaited()
+        mock_submit.assert_not_awaited()
+
+    @pytest.mark.parametrize(
+        ("first", "after_more", "opens_more"),
+        [
+            # Rudyansyah-shaped top card: Connect is a keyed labeled <a>,
+            # Message, and a labeled More expander.
+            (
+                _signals(compose=True, labeled_anchor=True, connect_control=True),
+                None,
+                False,
+            ),
+            # Beja-shaped top card: Message + Follow + More; Connect is a
+            # keyed menu item that only exists once More is open.
+            (
+                _signals(compose=True, labeled_action=True),
+                _signals(compose=True, labeled_action=True, connect_control=True),
+                True,
+            ),
+        ],
+        ids=["connect-in-top-card", "connect-under-more"],
+    )
+    async def test_keyed_connect_control_opens_the_write_gate(
+        self, mock_page, first, after_more, opens_more
+    ):
+        """Regression (2026-12-02): a keyed Connect control without the legacy
+        custom-invite anchor is connectable, in the top card or under More."""
+        text = "Rudy\n\n· 2nd\n\nEngineer\n\nConnect\nMessage\nMore\n"
+        post = "Rudy\n\n· 2nd\n\nEngineer\n\nMessage\nPending\nMore\n"
+        actions = _actions(mock_page, _reads(text, post))
+        reads = [first] + ([after_more] if after_more else [])
+        reads.append(_signals(compose=True, labeled_anchor=True, pending_control=True))
+
+        with (
+            patch.object(
+                actions,
+                "_read_action_signals",
+                new_callable=AsyncMock,
+                side_effect=reads,
+            ),
+            patch.object(
+                actions, "_open_more_menu", new_callable=AsyncMock, return_value=True
+            ) as mock_open_more,
+            patch.object(actions, "_press_escape", new_callable=AsyncMock),
+            patch.object(
+                PageNavigator, "_navigate_to_page", new_callable=AsyncMock
+            ) as mock_nav,
+            patch.object(
+                actions,
+                "_submit_invite_dialog",
+                new_callable=AsyncMock,
+                return_value=(True, False, None),
+            ) as mock_submit,
+            _not_on_sent_list(actions),
+        ):
+            result = await actions.connect_with_person("testuser")
+
+        assert result["status"] == "connected"
+        assert "pending" in result["message"]
+        assert mock_open_more.await_count == (1 if opens_more else 0)
+        mock_nav.assert_awaited_once_with(
+            "https://www.linkedin.com/preload/custom-invite/?vanityName=testuser"
+        )
+        mock_submit.assert_awaited_once()
 
     async def test_returns_incoming_request_accepted(self, mock_page):
         """Structural detection + structural accept click, German locale."""
@@ -777,6 +905,7 @@ class TestConnectWithPerson:
         actions = _actions(mock_page, _reads(text))
 
         with (
+            _not_on_sent_list(actions),
             patch.object(
                 actions,
                 "_read_action_signals",

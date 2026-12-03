@@ -123,7 +123,7 @@
       "call": "connect_with_person",
       "kind": "evaluate",
       "operation": "connection_action_signals",
-      "program_digest": "ee2cb619b2e5",
+      "program_digest": "bcb82cf3badb",
       "section": "main_profile"
     }
   ],

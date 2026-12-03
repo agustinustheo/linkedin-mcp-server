@@ -16,7 +16,8 @@ German or an opaquely labelled page classifies exactly as an English one;
 all four label sets.
 
 The write gate is the reason the order of the checks below matters: the
-invite deeplink fires only after ``has_invite_anchor`` is true, and the only
+invite deeplink fires only after ``connection.offers_connect`` is true (the
+legacy invite anchor or the ``componentkey``-keyed Connect control), and the only
 other thing that may open it is the note-quota probe, which never clicks a
 primary button.
 """
@@ -209,8 +210,10 @@ ACTION_SIGNALS_JS = (
   if (actionRoot) {
     hasComposeInActionRoot =
       !!actionRoot.querySelector('a[href*="/messaging/compose/"]');
+    // The More expander carries aria-expanded (and lately an aria-label
+    // too); it is not a primary action, so it never counts here.
     for (const b of actionRoot.querySelectorAll('button')) {
-      if (b.hasAttribute('aria-label')) {
+      if (b.hasAttribute('aria-label') && !b.hasAttribute('aria-expanded')) {
         hasLabeledActionButton = true;
         break;
       }
@@ -223,6 +226,22 @@ ACTION_SIGNALS_JS = (
     }
   }
 
+  // Connect and Pending are both labeled <a>s to the profile URL now; the
+  // only non-text difference is the componentkey's invitation-state token
+  // (ConnectButtonstate:invitation:urn:li:member:N_connect / _pending).
+  // Text cannot be used (AGENTS.md), and the href is the same for both.
+  // Scope: the top-card action root, plus an open [role="menu"] portal
+  // outside <main> (the profile More menu). Never all of <main>: the
+  // "People you may know" cards carry the same keys for other members.
+  const keyed = (suffix) =>
+    `[componentkey*="state:invitation:"][componentkey$="_${suffix}"]`;
+  const menus = [...document.querySelectorAll('[role="menu"]')].filter(
+    (m) => !main.contains(m)
+  );
+  const inScope = (sel) =>
+    !!(actionRoot && actionRoot.querySelector(sel)) ||
+    menus.some((m) => !!m.querySelector(sel));
+
   return {
     hasInvite,
     hasComposeInActionRoot,
@@ -230,6 +249,8 @@ ACTION_SIGNALS_JS = (
     hasLabeledActionButton,
     hasLabeledActionAnchor,
     hasIncomingActionRow: !!findIncomingActionRow(main),
+    hasConnectControl: inScope(keyed('connect')),
+    hasPendingControl: inScope(keyed('pending')),
   };
 })
 """
@@ -588,6 +609,8 @@ class ConnectionActions:
             has_labeled_action_button=bool(data.get("hasLabeledActionButton")),
             has_labeled_action_anchor=bool(data.get("hasLabeledActionAnchor")),
             has_incoming_action_row=bool(data.get("hasIncomingActionRow")),
+            has_connect_control=bool(data.get("hasConnectControl")),
+            has_pending_control=bool(data.get("hasPendingControl")),
         )
 
     async def _submit_invite_dialog(
@@ -832,10 +855,12 @@ class ConnectionActions:
         (vanityName invite anchor, edit-intro anchor) and ARIA-attribute
         presence on top-card buttons (`aria-label` for primary actions,
         `aria-expanded` for the More-menu opener). The deeplink-submit
-        path is gated strictly on `has_invite_anchor=True` *after* the
-        optional More-menu retry, so Pending and follow-only profiles
-        cannot trigger a write. If a note was requested but no invite
-        anchor is visible, the custom-invite deeplink may still be opened
+        path is gated strictly on ``connection.offers_connect`` (keyed
+        ``_connect`` control or legacy invite anchor) *after* the optional
+        More-menu retry, so Pending and follow-only profiles cannot trigger
+        a write. Pending is reported from LinkedIn's keyed Pending control
+        or the sent-invitations list, never from a bare labeled anchor. If a
+        note was requested but no Connect action is visible, the custom-invite deeplink may still be opened
         only as a non-submitting note-quota probe. Sending itself uses the
         ``/preload/custom-invite/?vanityName=`` deeplink, which works
         whether the user-visible Connect button is in the action bar
@@ -927,12 +952,11 @@ class ConnectionActions:
             )
 
         # Follow-only profiles may have Connect hidden under the More menu
-        # (high-follower / creator-mode profiles). Try opening it and
-        # re-reading signals; if the vanityName invite anchor surfaces in
-        # the menu, we can proceed with the deeplink. (The
-        # has_invite_anchor=False guard is implicit: detect_connection_state
-        # only returns "follow_only" after the has_invite_anchor branch
-        # has already failed, so reaching this branch already implies it.)
+        # (Follow-primary / creator-mode profiles). Try opening it and
+        # re-reading signals; if a Connect control (keyed menu item, or the
+        # legacy vanityName invite anchor) surfaces in the menu, we can
+        # proceed with the deeplink. (detect_connection_state only returns
+        # "follow_only" when offers_connect() was already False.)
         if state == "follow_only":
             opened = await self._open_more_menu()
             if opened:
@@ -952,12 +976,22 @@ class ConnectionActions:
             f"?vanityName={quote_plus(username)}"
         )
 
-        # Write-gate: submit only when LinkedIn exposed the vanityName invite
-        # anchor. When a note is requested without that anchor, open the
-        # deeplink only as a non-submitting probe so we can report the Premium
-        # note-quota block without accidentally sending from a follow-only or
-        # otherwise unavailable profile.
-        if not signals.has_invite_anchor:
+        # Write-gate: submit only when LinkedIn exposed a Connect action for
+        # this profile (keyed Connect control or legacy invite anchor). When a
+        # note is requested without one, open the deeplink only as a
+        # non-submitting probe so we can report the Premium note-quota block
+        # without accidentally sending from a follow-only or otherwise
+        # unavailable profile.
+        if not connection.offers_connect(signals):
+            # A labeled anchor is not proof of Pending any more, so an
+            # outgoing invitation is confirmed from the sent-invitations list.
+            if await self._invitation_is_pending(username):
+                return _connection_result(
+                    url,
+                    "pending",
+                    "A connection request is already pending for this profile.",
+                    profile=page_text,
+                )
             if note:
                 logger.info(
                     "No visible invite anchor for %s; probing custom-invite deeplink "
@@ -1004,7 +1038,7 @@ class ConnectionActions:
 
         verified = await self._read_main_profile(username)
         verified_signals = await self._read_action_signals(username)
-        if verified_signals.has_invite_anchor:
+        if connection.offers_connect(verified_signals):
             # The same settle retry as the accept path: an immediate re-read
             # can still render Connect for an invitation LinkedIn already
             # recorded (observed live 2026-09-26: send_failed, then Pending).
@@ -1022,12 +1056,12 @@ class ConnectionActions:
         verified_state = connection.detect_connection_state(verified_signals)
         if (
             verified_state == "already_connected"
-            and not verified_signals.has_invite_anchor
+            and not connection.offers_connect(verified_signals)
             and await self._invitation_is_pending(username)
         ):
             verified_state = "pending"
 
-        if verified_signals.has_invite_anchor:
+        if connection.offers_connect(verified_signals):
             return _connection_result(
                 url,
                 "send_failed",

@@ -34,6 +34,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -303,7 +304,12 @@ def follow_only_top_card(labels: Labels) -> str:
 
 
 def pending_top_card(labels: Labels) -> str:
-    """Awaiting response: the Pending control is a labeled <a>, not a button."""
+    """A labeled <a> to the profile URL with no invitation key.
+
+    This used to be the Pending fixture. Since late 2026 LinkedIn renders
+    Connect in exactly this shape too, so on its own it decides nothing:
+    ``connect_with_person`` asks the sent-invitations list instead.
+    """
     return f"""
 <section class="topcard">
   <h1>Florian</h1>
@@ -495,7 +501,7 @@ STATE_CASES: tuple[tuple[str, Build, ConnectionState], ...] = (
         _both(incoming_top_card, sidebar_section),
         "incoming_request",
     ),
-    ("pending", pending_top_card, "pending"),
+    ("unkeyed-labeled-anchor", pending_top_card, "unavailable"),
     ("already_connected", connected_top_card, "already_connected"),
     ("follow_only", follow_only_top_card, "follow_only"),
     ("unavailable", restricted_top_card, "unavailable"),
@@ -700,3 +706,158 @@ class TestSentInvitationsLookup:
         html = '<a href="https://www.linkedin.com/in/jo.doe/">Jo</a>'
         assert await self._pending(dom_page, html, "jo.doe") is True
         assert await self._pending(dom_page, html, "joxdoe") is False
+
+
+# --- Captured top cards (live, read-only, 2026-12-03) ------------------------
+#
+# The fixtures under tests/fixtures/connection_state/ are LinkedIn's own
+# markup for three profiles, captured by a read-only signal dump (no click on
+# Connect, no invite dialog) and anonymised. In that markup Connect and
+# Pending are both ``<a href="/in/USER/" aria-label=...>``; only the
+# ``componentkey`` invitation-state token (``..._connect`` / ``..._pending``)
+# tells them apart without reading a word. Before the fix, the Connect card
+# classified as ``pending`` and the Follow-primary card (Connect under More)
+# as ``connect_unavailable``.
+
+_CAPTURED = Path(__file__).parent / "fixtures" / "connection_state"
+
+
+def _captured(name: str, labels: Labels) -> str:
+    html = (_CAPTURED / name).read_text()
+    html = html.split("-->", 1)[1]  # drop the provenance comment
+    # Swap the captured English words for this label set, so a decision that
+    # read a word would diverge between locales.
+    for old, new in (
+        ('aria-label="Invite Test User to connect"', f'aria-label="{labels.connect}"'),
+        (
+            'aria-label="Pending, click to withdraw invitation sent to Test User"',
+            f'aria-label="{labels.pending}"',
+        ),
+        ('aria-label="Follow Test User"', f'aria-label="{labels.follow}"'),
+        ('aria-label="More"', f'aria-label="{labels.more}"'),
+        (">Connect<", f">{labels.connect}<"),
+        (">Pending<", f">{labels.pending}<"),
+        (">Follow<", f">{labels.follow}<"),
+        (">Message<", f">{labels.message}<"),
+    ):
+        html = html.replace(old, new)
+    return html
+
+
+def _captured_top_card(name: str) -> Build:
+    return lambda labels: (
+        f'<section class="topcard"><h1>Test User</h1>'
+        f"{_captured(name, labels)}</section>"
+    )
+
+
+def keyed_sidebar_section(labels: Labels) -> str:
+    """ "More profiles for you" cards as seen live next to the follow-primary
+    card: Connect controls keyed for *other* members, one of them an <a>
+    whose href is the viewed profile's URL. Must never open the gate."""
+    return f"""
+<section class="sidebar">
+  <div class="card">
+    <a href="https://www.linkedin.com/in/other-a/">Other A</a>
+    <button type="button" aria-label="{labels.connect}"
+      componentkey="ConnectButtonstate:invitation:urn:li:member:200000002_connect"
+      >{labels.connect}</button>
+  </div>
+  <div class="card">
+    <a href="https://www.linkedin.com/in/other-b/">Other B</a>
+    <a href="https://www.linkedin.com/in/{USER}/" aria-disabled="false"
+      aria-label="{labels.connect}"
+      componentkey="ConnectButtonstate:invitation:urn:li:member:200000003_connect"
+      >{labels.connect}</a>
+  </div>
+</section>
+"""
+
+
+CONNECT_CARD = _captured_top_card("connect_top_card_action_root.html")
+PENDING_CARD = _captured_top_card("pending_top_card_action_root.html")
+FOLLOW_PRIMARY_CARD = _captured_top_card("follow_primary_top_card_action_root.html")
+
+
+def _more_menu_portal(labels: Labels) -> str:
+    return _captured("follow_primary_more_menu.html", labels)
+
+
+async def _state_with_portal(page, html: str, portal: str) -> ConnectionState:
+    """Like ``_state``, with an open More-menu portal mounted outside <main>,
+    where LinkedIn renders it."""
+    await page.set_content(
+        f"<html><body><main>{html}</main><div id='portal'>{portal}</div></body></html>"
+    )
+    signals = await _actions(page)._read_action_signals(USER)
+    return detect_connection_state(signals)
+
+
+CAPTURED_STATE_CASES: tuple[tuple[str, Build, ConnectionState], ...] = (
+    # Rudyansyah-shaped (reported "pending" on 2026-12-02): Connect, Message,
+    # labeled More.
+    ("captured-connect-card", CONNECT_CARD, "connectable"),
+    (
+        "captured-connect-card-next-to-keyed-sidebar",
+        _both(CONNECT_CARD, keyed_sidebar_section),
+        "connectable",
+    ),
+    # A profile on the account's sent-invitations list.
+    ("captured-pending-card", PENDING_CARD, "pending"),
+    (
+        "captured-pending-card-next-to-keyed-sidebar",
+        _both(PENDING_CARD, keyed_sidebar_section),
+        "pending",
+    ),
+    # Beja-shaped (reported "connect_unavailable"): Message, Follow, More;
+    # menu closed. The sidebar's keyed Connect controls must not count.
+    (
+        "captured-follow-primary-card-menu-closed",
+        _both(FOLLOW_PRIMARY_CARD, keyed_sidebar_section),
+        "follow_only",
+    ),
+)
+
+
+class TestCapturedConnectionMarkup:
+    """Live 2026-12 markup, decided structurally in all four label sets."""
+
+    @pytest.mark.parametrize(
+        ("build", "expected"),
+        [case[1:] for case in CAPTURED_STATE_CASES],
+        ids=[case[0] for case in CAPTURED_STATE_CASES],
+    )
+    async def test_captured_state_is_the_same_in_every_locale(
+        self, dom_page, build, expected
+    ):
+        await _in_every_locale(dom_page, build, expected, _state)
+
+    async def test_connect_under_more_is_connectable_once_the_menu_is_open(
+        self, dom_page
+    ):
+        answers = {
+            labels.locale: await _state_with_portal(
+                dom_page,
+                FOLLOW_PRIMARY_CARD(labels) + keyed_sidebar_section(labels),
+                _more_menu_portal(labels),
+            )
+            for labels in LOCALES
+        }
+        assert answers == {labels.locale: "connectable" for labels in LOCALES}
+
+    async def test_the_labeled_more_expander_is_not_a_primary_button(self, dom_page):
+        # Live More now carries aria-label as well as aria-expanded. The
+        # pending card has no other button, so a labeled-button count that
+        # included the expander would report one.
+        await dom_page.set_content(_page_html(PENDING_CARD(ENGLISH)))
+        signals = await dom_page.evaluate(ACTION_SIGNALS_JS, USER)
+        assert signals["hasLabeledActionButton"] is False
+        assert signals["hasPendingControl"] is True
+        assert signals["hasConnectControl"] is False
+        assert signals["hasInvite"] is False
+
+    async def test_the_more_button_opener_still_finds_the_labeled_expander(
+        self, dom_page
+    ):
+        await dom_page.set_content(_page_html(FOLLOW_PRIMARY_CARD(ENGLISH)))
+        assert await dom_page.evaluate(OPEN_MORE_BUTTON_JS) is True
