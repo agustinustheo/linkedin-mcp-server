@@ -462,6 +462,26 @@ class TestMoreOpensReliably:
         assert await _actions(dom_page)._open_more_menu() is True
         assert await dom_page.evaluate("document.body.dataset.clicks") == "1"
 
+    async def test_a_hidden_player_menu_ahead_of_it_does_not_hide_more(self, dom_page):
+        # Live 2026-12-05 (mattbrat, kayvanyazdi, novaldi-nur): a video
+        # player's hidden [role=menu] sits in <main> before the More menu's
+        # portal. Waiting on the first match timed out with More open.
+        await dom_page.set_content(
+            LATE_ROW.format(
+                onclick="document.body.dataset.clicks = "
+                "(+document.body.dataset.clicks || 0) + 1;"
+                "this.setAttribute('aria-expanded', 'true');"
+                "document.getElementById('portal').innerHTML = "
+                "'<div role=&quot;menu&quot;><div role=&quot;menuitem&quot;>x</div></div>'"
+            ).replace(
+                "<section>",
+                '<section><div class="player"><div role="menu" hidden>'
+                '<div role="menuitem">1x</div></div></div>',
+            )
+        )
+        assert await _actions(dom_page)._open_more_menu() is True
+        assert await dom_page.evaluate("document.body.dataset.clicks") == "1"
+
     async def test_a_button_that_never_opens_gives_up(self, dom_page):
         await dom_page.set_content(
             LATE_ROW.format(
