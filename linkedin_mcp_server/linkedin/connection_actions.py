@@ -15,18 +15,23 @@ German or an opaquely labelled page classifies exactly as an English one;
 ``tests/test_action_signals_dom.py`` holds that line against a real DOM in
 all four label sets.
 
-The write gate is the reason the order of the checks below matters: the
-invite deeplink fires only after ``connection.offers_connect`` is true (the
-legacy invite anchor or the ``componentkey``-keyed Connect control), and the only
-other thing that may open it is the note-quota probe, which never clicks a
-primary button.
+The write gate is the reason the order of the checks below matters: an
+invitation is only ever submitted from a dialog opened by a Connect control
+LinkedIn exposed for this profile — the top card's (legacy invite anchor or
+``componentkey``-keyed control, sent through the custom-invite deeplink, with a
+real click on that control as the fallback when the deeplink's dialog does not
+submit) or the More menu's Connect item, found by ``MORE_MENU_SCAN_JS``. A
+Pending item anywhere, or an ambiguous menu, never opens it. The only other
+thing that may open the deeplink is the note-quota probe, which never clicks a
+primary button. Before any second attempt the profile is re-read, so an
+attempt that landed after all is never repeated.
 """
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from typing import Any
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, unquote, urlsplit
 
 import asyncio
 import logging
@@ -154,6 +159,52 @@ function findIncomingActionRow(main) {
 }
 """
 
+# Vanity-name helpers shared by every probe that matches the custom-invite
+# deeplink. A vanity name is compared after URL-decoding (LinkedIn has been
+# seen to double-encode non-ASCII vanities), lower-casing and trimming
+# trailing slashes, and it matches either the username the caller passed or
+# the vanity of the profile actually loaded: an old vanity redirects to the
+# current one, and the invite anchor names the current one.
+_VANITY_FN_JS = r"""
+function normVanity(v) {
+  if (!v) return '';
+  let s = String(v);
+  for (let i = 0; i < 3 && /%[0-9a-f]{2}/i.test(s); i++) {
+    try { s = decodeURIComponent(s); } catch (e) { break; }
+  }
+  return s.trim().replace(/\/+$/, '').toLowerCase();
+}
+function pageVanity() {
+  const m = location.pathname.match(/^\/in\/([^/?#]+)/);
+  return m ? normVanity(m[1]) : '';
+}
+function targetNames(username) {
+  const names = new Set([normVanity(username), pageVanity()]);
+  names.delete('');
+  return names;
+}
+function inviteVanity(href) {
+  if (!href) return null;
+  try {
+    const base = location.href.startsWith('http')
+      ? location.href : 'https://www.linkedin.com/';
+    const u = new URL(href, base);
+    if (!u.pathname.includes('/preload/custom-invite')) return null;
+    return normVanity(u.searchParams.get('vanityName'));
+  } catch (e) {
+    return null;
+  }
+}
+function findInviteAnchor(root, username) {
+  const names = targetNames(username);
+  for (const a of root.querySelectorAll('a[href*="/preload/custom-invite"]')) {
+    const v = inviteVanity(a.getAttribute('href'));
+    if (v && names.has(v)) return a;
+  }
+  return null;
+}
+"""
+
 # Locale-independent connection-state probe. Returns four booleans;
 # per AGENTS.md LinkedIn Page Rules, every signal is based on URL patterns
 # or ARIA-attribute *presence* — never on label text values.
@@ -191,15 +242,16 @@ ACTION_SIGNALS_JS = (
 """
     + _FIND_ACTION_ROOT_FN_JS
     + _FIND_INCOMING_ACTION_ROW_FN_JS
+    + _VANITY_FN_JS
     + r"""
   const main = document.querySelector('main');
   if (!main) return null;
 
   const safe = CSS.escape(username);
-  const inviteSel = `a[href*="/preload/custom-invite/?vanityName=${safe}"]`;
   const editSel = `a[href*="/in/${safe}/edit/intro/"]`;
 
-  const hasInvite = !!document.querySelector(inviteSel);
+  const inviteAnchor = findInviteAnchor(document, username);
+  const hasInvite = !!inviteAnchor;
   const hasEditIntro = !!main.querySelector(editSel);
 
   const actionRoot = findActionRoot(main);
@@ -244,6 +296,7 @@ ACTION_SIGNALS_JS = (
 
   return {
     hasInvite,
+    inviteHref: inviteAnchor ? inviteAnchor.href : null,
     hasComposeInActionRoot,
     hasEditIntro,
     hasLabeledActionButton,
@@ -256,29 +309,245 @@ ACTION_SIGNALS_JS = (
 """
 )
 
-# Open the profile's More button, located inside the action root via the
-# aria-expanded attribute. The aria-expanded attribute uniquely identifies
-# the menu opener without text labels (the More button has no aria-label,
-# while Follow/Connect/Pending buttons do — the inverse pattern). Returns
+# Find the profile's More button (the three-dot menu opener) by structure:
+# a ``button[aria-expanded]`` belonging to the top-card action row. The
+# action root (smallest container around the Message anchor holding a
+# button) is searched first; LinkedIn has been seen to wrap Message + Follow
+# in one container and put More in a sibling, so the walk climbs a few
+# levels within the top-card section until an expander turns up, preferring
+# one that comes *after* the Message anchor (a cover video's player
+# expander renders before the action row). A top card without a Message
+# anchor has no action root and therefore no More button here: guessing an
+# expander elsewhere could open an unrelated menu.
+_FIND_MORE_BUTTON_FN_JS = r"""
+function findMoreButton(main) {
+  const root = findActionRoot(main);
+  if (!root) return null;
+  const compose = root.querySelector('a[href*="/messaging/compose/"]');
+  const after = (b) => !compose ||
+    !!(compose.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  let el = root;
+  for (let depth = 0; el && el !== main && depth < 4; depth++) {
+    const expanders = [...el.querySelectorAll('button[aria-expanded]')];
+    const pick = expanders.find(after) || null;
+    if (pick) return pick;
+    if (el.tagName === 'SECTION') break;
+    el = el.parentElement;
+  }
+  return null;
+}
+"""
+
+# Open the profile's More button (see ``_FIND_MORE_BUTTON_FN_JS``). Returns
 # true iff the click landed; the caller waits for [role='menu'] visibility
-# before re-scanning signals.
+# before scanning the menu.
 OPEN_MORE_BUTTON_JS = (
     r"""
 (() => {
 """
     + _FIND_ACTION_ROOT_FN_JS
+    + _FIND_MORE_BUTTON_FN_JS
     + r"""
   const main = document.querySelector('main');
   if (!main) return false;
-  const actionRoot = findActionRoot(main);
-  if (!actionRoot) return false;
-  const moreBtn = actionRoot.querySelector('button[aria-expanded]');
+  const moreBtn = findMoreButton(main);
   if (!moreBtn) return false;
   moreBtn.click();
   return true;
 })
 """
 )
+
+# Attribute the menu scan and the top-card probe set on the one Connect
+# control they chose, so the click that follows lands on exactly that
+# element through a real (trusted) pointer click. Removed again after the
+# click.
+CONNECT_TARGET_ATTR = "data-mcp-connect-target"
+
+# How long the menu scan keeps looking for a late Connect/Pending item.
+_MENU_SCAN_RETRIES = 4
+_MENU_SCAN_INTERVAL_S = 0.5
+
+# Scan the open profile More menu for its Connect item, structurally.
+#
+# LinkedIn has rendered that item as an ``<a role="menuitem">`` to the
+# profile URL keyed ``…state:invitation:…_connect`` (captured 2026-12-03), as
+# a ``div[role="menuitem"]`` with no href at all, and (legacy) as the
+# ``/preload/custom-invite/?vanityName=`` anchor. The signals, strongest
+# first, none of which reads a word:
+#
+# * ``key``    — a ``componentkey`` invitation-state token ending ``_connect``
+# * ``invite`` — a custom-invite href whose vanity matches the profile
+# * ``invite_other_vanity`` — a custom-invite href naming another vanity;
+#   inside the viewed profile's own More menu it is still that profile's
+# * ``icon``   — the item's icon identifier (``svg#person-plus-…``,
+#   ``data-test-icon``, ``li-icon[type]``, ``use[href]``) names a
+#   person-plus / connect glyph. Icon ids are asset names, not translated.
+#
+# An item keyed ``_pending`` makes the whole answer ``pending`` and no
+# Connect item is chosen even if one is present: a contradiction never
+# opens the write gate. Two items at the strongest level found is
+# ambiguity and chooses none. Items whose href leaves the profile
+# (messaging, premium, company pages) are never Connect.
+#
+# Only visible ``[role="menu"]`` elements are scanned; the More menu is the
+# one that just opened. With ``mark`` the chosen item's click target gets
+# ``CONNECT_TARGET_ATTR``.
+MORE_MENU_SCAN_JS = (
+    r"""
+((args) => {
+  const username = args.username;
+  const mark = !!args.mark;
+  const attr = args.attr;
+"""
+    + _VANITY_FN_JS
+    + r"""
+  const names = targetNames(username);
+  const visible = (el) => !!(el.getClientRects && el.getClientRects().length);
+  const menus = [...document.querySelectorAll('[role="menu"]')].filter(visible);
+  const ITEM = '[role="menuitem"], a[href], button, [role="button"]';
+  const CONNECT_ICON = /(^|[^a-z])(person-plus|person-add|add-person|connect)(?![a-z])/i;
+  const iconTokens = (el) => {
+    const out = [];
+    const nodes = [el, ...el.querySelectorAll('svg, use, li-icon, [data-test-icon]')];
+    for (const n of nodes) {
+      const tag = n.tagName.toLowerCase();
+      if (tag === 'svg' && n.id) out.push(n.id);
+      if (n.hasAttribute('data-test-icon')) out.push(n.getAttribute('data-test-icon'));
+      if (tag === 'li-icon' && n.getAttribute('type')) out.push(n.getAttribute('type'));
+      if (tag === 'use') {
+        const h = n.getAttribute('href') || n.getAttribute('xlink:href') || '';
+        if (h) out.push(h.replace(/^#/, ''));
+      }
+    }
+    return out.filter(Boolean);
+  };
+  const hrefKind = (href) => {
+    if (!href) return null;
+    try {
+      const u = new URL(href, 'https://www.linkedin.com/');
+      if (u.pathname.includes('/preload/custom-invite')) return 'custom_invite';
+      if (u.pathname.startsWith('/in/')) return 'profile';
+      if (u.pathname.startsWith('/messaging/')) return 'messaging';
+      if (u.pathname.startsWith('/premium/')) return 'premium';
+      return 'other';
+    } catch (e) {
+      return 'other';
+    }
+  };
+  const items = [];
+  for (const menu of menus) {
+    const all = [...menu.querySelectorAll(ITEM)];
+    // Outermost interactive elements only: an <a role="menuitem"> and the
+    // keyed <div> inside it are one item.
+    const outer = all.filter((el) => {
+      let p = el.parentElement;
+      while (p && p !== menu) {
+        if (p.matches(ITEM)) return false;
+        p = p.parentElement;
+      }
+      return true;
+    });
+    for (const el of outer) items.push(el);
+  }
+  let pending = false;
+  const described = items.map((el, index) => {
+    const keys = [el, ...el.querySelectorAll('[componentkey]')]
+      .map((n) => n.getAttribute('componentkey') || '')
+      .filter((k) => k.includes('state:invitation:'));
+    const keyed = keys.some((k) => k.endsWith('_connect'))
+      ? 'connect'
+      : keys.some((k) => k.endsWith('_pending')) ? 'pending' : null;
+    if (keyed === 'pending') pending = true;
+    const anchors = [el, ...el.querySelectorAll('a[href]')].filter((n) =>
+      n.matches('a[href]'));
+    let invite = null;
+    const kinds = [];
+    for (const a of anchors) {
+      const href = a.getAttribute('href');
+      kinds.push(hrefKind(href));
+      const v = inviteVanity(href);
+      if (v !== null) invite = names.has(v) ? 'match' : (invite || 'other');
+    }
+    const leaves = kinds.some((k) => k && k !== 'profile' && k !== 'custom_invite');
+    const icons = iconTokens(el);
+    const icon = !leaves && icons.some((t) => CONNECT_ICON.test(t));
+    let signal = null;
+    if (keyed === 'connect') signal = 'key';
+    else if (invite === 'match') signal = 'invite';
+    else if (invite === 'other') signal = 'invite_other_vanity';
+    else if (icon) signal = 'icon';
+    const inviteAnchor = anchors.find((a) => inviteVanity(a.getAttribute('href')) !== null);
+    return {
+      index,
+      tag: el.tagName.toLowerCase(),
+      role: el.getAttribute('role'),
+      href_kind: kinds.find(Boolean) || null,
+      keyed,
+      icons: icons.slice(0, 3),
+      has_aria_label: el.hasAttribute('aria-label'),
+      connect_signal: signal,
+      invite_href: inviteAnchor ? inviteAnchor.href : null,
+    };
+  });
+  const rank = { key: 4, invite: 3, invite_other_vanity: 2, icon: 1 };
+  let best = 0;
+  for (const d of described) best = Math.max(best, rank[d.connect_signal] || 0);
+  const top = described.filter((d) => best && (rank[d.connect_signal] || 0) === best);
+  const chosen = !pending && top.length === 1 ? top[0] : null;
+  if (chosen && mark) {
+    const el = items[chosen.index];
+    const target = el.matches('a[href], button, [role="menuitem"], [role="button"]')
+      ? el
+      : (el.querySelector('a[href], button, [role="button"]') || el);
+    document.querySelectorAll(`[${attr}]`).forEach((n) => n.removeAttribute(attr));
+    target.setAttribute(attr, '1');
+  }
+  return {
+    menus: menus.length,
+    items: described,
+    pending,
+    ambiguous: !pending && top.length > 1,
+    connect: chosen,
+  };
+})
+"""
+)
+
+# Mark the top card's own Connect control for a real click: the keyed
+# ``_connect`` control inside the action root, else the vanity-matched
+# custom-invite anchor. Used when the deeplink did not produce a usable
+# invite dialog, so the dialog is opened the way a person would open it.
+MARK_TOP_CARD_CONNECT_JS = (
+    r"""
+((args) => {
+  const username = args.username;
+  const attr = args.attr;
+"""
+    + _FIND_ACTION_ROOT_FN_JS
+    + _VANITY_FN_JS
+    + r"""
+  const main = document.querySelector('main');
+  if (!main) return false;
+  const root = findActionRoot(main);
+  let target = null;
+  if (root) {
+    const keyed = [...root.querySelectorAll(
+      '[componentkey*="state:invitation:"][componentkey$="_connect"]')];
+    for (const k of keyed) {
+      const t = k.closest('a[href], button, [role="button"]');
+      if (t && root.contains(t)) { target = t; break; }
+    }
+    if (!target) target = findInviteAnchor(root, username);
+  }
+  if (!target) return false;
+  document.querySelectorAll(`[${attr}]`).forEach((n) => n.removeAttribute(attr));
+  target.setAttribute(attr, '1');
+  return true;
+})
+"""
+)
+
 
 # Click Accept on an incoming-request profile. Accept is the FIRST labeled
 # button in the fingerprinted row — primary actions render first in
@@ -843,199 +1112,147 @@ class ConnectionActions:
         await self._dismiss_dialog()
         return note_limit_message
 
-    async def connect_with_person(
-        self,
-        username: str,
-        *,
-        note: str | None = None,
-    ) -> dict[str, Any]:
-        """Send a LinkedIn connection request or accept an incoming one.
+    def _profile_vanity(self, username: str) -> str:
+        """The vanity of the profile the page shows, else ``username``.
 
-        Detection is locale-independent: classification uses URL patterns
-        (vanityName invite anchor, edit-intro anchor) and ARIA-attribute
-        presence on top-card buttons (`aria-label` for primary actions,
-        `aria-expanded` for the More-menu opener). The deeplink-submit
-        path is gated strictly on ``connection.offers_connect`` (keyed
-        ``_connect`` control or legacy invite anchor) *after* the optional
-        More-menu retry, so Pending and follow-only profiles cannot trigger
-        a write. Pending is reported from LinkedIn's keyed Pending control
-        or the sent-invitations list, never from a bare labeled anchor. If a
-        note was requested but no Connect action is visible, the custom-invite deeplink may still be opened
-        only as a non-submitting note-quota probe. Sending itself uses the
-        ``/preload/custom-invite/?vanityName=`` deeplink, which works
-        whether the user-visible Connect button is in the action bar
-        or buried under the More menu.
+        An old or differently cased vanity redirects to the current one, and
+        the custom-invite deeplink must name the current one.
         """
-        username = normalize_person_identifier(username)
-        url = person_profile_url(username, "/")
+        try:
+            path = urlsplit(self._session.page.url).path
+        except Exception:
+            return username
+        parts = [p for p in path.split("/") if p]
+        if len(parts) >= 2 and parts[0] == "in":
+            return unquote(parts[1]) or username
+        return username
 
+    async def _close_menu(self) -> None:
+        """Close an open More menu before navigating or clicking elsewhere."""
+        try:
+            await self._press_escape()
+        except OffLinkedInLandingError:
+            raise
+        except Exception:
+            logger.debug("Escape after More-menu scan failed", exc_info=True)
+
+    async def _scan_more_menu(self, username: str, *, mark: bool) -> dict[str, Any]:
+        """Describe the open More menu and find its Connect item (structural).
+
+        See ``MORE_MENU_SCAN_JS``. With ``mark`` the chosen item is tagged
+        for ``_click_connect_target``. Never clicks anything.
+        """
+        try:
+            data = await self._session.run_on_linkedin(
+                MORE_MENU_SCAN_JS,
+                {"username": username, "mark": mark, "attr": CONNECT_TARGET_ATTR},
+            )
+        except OffLinkedInLandingError:
+            raise
+        except Exception:
+            logger.debug("More-menu scan failed", exc_info=True)
+            data = None
+        if not isinstance(data, dict):
+            return {"menus": 0, "items": [], "pending": False, "connect": None}
+        return data
+
+    async def _mark_top_card_connect(self, username: str) -> bool:
+        """Tag the top card's own Connect control for a real click."""
+        try:
+            return bool(
+                await self._session.run_on_linkedin(
+                    MARK_TOP_CARD_CONNECT_JS,
+                    {"username": username, "attr": CONNECT_TARGET_ATTR},
+                )
+            )
+        except OffLinkedInLandingError:
+            raise
+        except Exception:
+            logger.debug("Top-card Connect probe failed", exc_info=True)
+            return False
+
+    async def _click_connect_target(self) -> bool:
+        """Click the element a probe tagged as Connect, with a real click."""
+        locator = self._session.page.locator(f"[{CONNECT_TARGET_ATTR}]").first
+        try:
+            if (
+                await self._session.page.locator(f"[{CONNECT_TARGET_ATTR}]").count()
+                == 0
+            ):
+                return False
+            async with linkedin_element(locator, timeout=5000) as target:
+                await target.click(timeout=5000)
+            return True
+        except OffLinkedInLandingError:
+            raise
+        except Exception:
+            logger.debug("Connect control click failed", exc_info=True)
+            return False
+        finally:
+            try:
+                await self._session.page.evaluate(
+                    "(attr) => document.querySelectorAll(`[${attr}]`)"
+                    ".forEach((n) => n.removeAttribute(attr))",
+                    CONNECT_TARGET_ATTR,
+                )
+            except Exception:
+                pass
+
+    async def _probe_more_menu(
+        self, username: str, *, mark: bool
+    ) -> tuple[dict[str, Any], bool]:
+        """Open the More menu and scan it. Returns ``(report, menu_left_open)``.
+
+        The menu is left open only when ``mark`` chose a Connect item, so
+        the caller can click it; every other outcome closes it.
+
+        The Connect item sits in its own lazily mounted component inside the
+        menu, so a scan that finds neither Connect nor Pending is repeated a
+        few times before the menu is taken to have none.
+        """
+        report: dict[str, Any] = {"opened": False}
+        if not await self._open_more_menu():
+            return report, False
+        report["opened"] = True
+        scan = await self._scan_more_menu(username, mark=mark)
+        for _ in range(_MENU_SCAN_RETRIES):
+            if scan.get("connect") or scan.get("pending") or scan.get("ambiguous"):
+                break
+            await asyncio.sleep(_MENU_SCAN_INTERVAL_S)
+            scan = await self._scan_more_menu(username, mark=mark)
+        report.update(scan)
+        keep_open = bool(mark and scan.get("connect"))
+        if not keep_open:
+            await self._close_menu()
+        return report, keep_open
+
+    async def _settled_state(self, username: str) -> tuple[str, dict[str, Any]]:
+        """Re-read the profile and its structural state after a write attempt.
+
+        Leaves the browser on the profile: the sent-invitations list is not
+        consulted here, because it navigates away from the controls the
+        caller may still need to click. ``_pending_elsewhere`` does that.
+        """
         profile = await self._read_main_profile(username)
-        page_text = profile.get("sections", {}).get("main_profile", "")
-        if not page_text:
-            return _connection_result(
-                url, "unavailable", "Could not read profile page."
-            )
-
         signals = await self._read_action_signals(username)
-        state = connection.detect_connection_state(signals)
-        logger.info(
-            "Connection signals for %s: state=%s signals=%s", username, state, signals
+        return connection.detect_connection_state(signals), profile
+
+    async def _pending_elsewhere(self, username: str, vanity: str) -> bool:
+        """Whether the sent-invitations list holds an invitation to them.
+
+        Navigates away from the profile; call it only once nothing on the
+        profile is left to click.
+        """
+        if await self._invitation_is_pending(username):
+            return True
+        return vanity.lower() != username.lower() and await self._invitation_is_pending(
+            vanity
         )
 
-        if state == "self_profile":
-            return _connection_result(
-                url,
-                "connect_unavailable",
-                "Cannot send a connection request to your own profile.",
-                profile=page_text,
-            )
-        if state == "already_connected" and await self._invitation_is_pending(username):
-            state = "pending"
-        if state == "already_connected":
-            return _connection_result(
-                url,
-                "already_connected",
-                "You are already connected with this profile.",
-                profile=page_text,
-            )
-        if state == "pending":
-            return _connection_result(
-                url,
-                "pending",
-                "A connection request is already pending for this profile.",
-                profile=page_text,
-            )
-
-        if state == "incoming_request":
-            # Accept clicks the first labeled button in the fingerprinted
-            # row. There is deliberately no locale-text fallback: clicking
-            # a button matched by exact text anywhere in the page risks
-            # hitting the wrong control (or the Ignore button in another
-            # locale), and accepting/ignoring is irreversible. When the
-            # fingerprint does not match we report send_failed rather than
-            # guess.
-            clicked = await self._click_incoming_accept()
-            if not clicked:
-                return _connection_result(
-                    url,
-                    "send_failed",
-                    "Could not find or click the Accept button.",
-                    profile=page_text,
-                )
-            # LinkedIn propagates the accepted state asynchronously; an
-            # immediate re-read can still render the old top card and
-            # would report send_failed for a successful accept (observed
-            # live 2026-06-11). Verify with one settle retry.
-            verified_text = ""
-            verified_state = None
-            for attempt in range(2):
-                if attempt:
-                    await asyncio.sleep(3.0)
-                verified = await self._read_main_profile(username)
-                verified_text = verified.get("sections", {}).get("main_profile", "")
-                verified_signals = await self._read_action_signals(username)
-                verified_state = connection.detect_connection_state(verified_signals)
-                if verified_state == "already_connected":
-                    break
-            if verified_state != "already_connected":
-                return _connection_result(
-                    url,
-                    "send_failed",
-                    "Accepted, but the profile did not transition to 1st-degree.",
-                    profile=verified_text or page_text,
-                )
-            return _connection_result(
-                url,
-                "accepted",
-                "Connection request accepted.",
-                profile=verified_text,
-            )
-
-        # Follow-only profiles may have Connect hidden under the More menu
-        # (Follow-primary / creator-mode profiles). Try opening it and
-        # re-reading signals; if a Connect control (keyed menu item, or the
-        # legacy vanityName invite anchor) surfaces in the menu, we can
-        # proceed with the deeplink. (detect_connection_state only returns
-        # "follow_only" when offers_connect() was already False.)
-        if state == "follow_only":
-            opened = await self._open_more_menu()
-            if opened:
-                signals = await self._read_action_signals(username)
-                # Close the menu before any subsequent navigation so it
-                # doesn't intercept the upcoming page transition.
-                try:
-                    await self._press_escape()
-                except OffLinkedInLandingError:
-                    raise
-                except Exception:
-                    logger.debug("Escape after More-menu reread failed", exc_info=True)
-                logger.info("Post-More signals for %s: signals=%s", username, signals)
-
-        invite_url = (
-            "https://www.linkedin.com/preload/custom-invite/"
-            f"?vanityName={quote_plus(username)}"
-        )
-
-        # Write-gate: submit only when LinkedIn exposed a Connect action for
-        # this profile (keyed Connect control or legacy invite anchor). When a
-        # note is requested without one, open the deeplink only as a
-        # non-submitting probe so we can report the Premium note-quota block
-        # without accidentally sending from a follow-only or otherwise
-        # unavailable profile.
-        if not connection.offers_connect(signals):
-            # A labeled anchor is not proof of Pending any more, so an
-            # outgoing invitation is confirmed from the sent-invitations list.
-            if await self._invitation_is_pending(username):
-                return _connection_result(
-                    url,
-                    "pending",
-                    "A connection request is already pending for this profile.",
-                    profile=page_text,
-                )
-            if note:
-                logger.info(
-                    "No visible invite anchor for %s; probing custom-invite deeplink "
-                    "because a personalized note was requested",
-                    username,
-                )
-                await self._navigator._navigate_to_page(invite_url)
-                note_limit_message = await self._probe_invite_note_limit()
-                if note_limit_message is not None:
-                    return _connection_result(
-                        url,
-                        "custom_note_limit_reached",
-                        note_limit_message,
-                        note_sent=False,
-                        profile=page_text,
-                    )
-            return _connection_result(
-                url,
-                "connect_unavailable",
-                "LinkedIn did not expose a usable Connect action for this profile.",
-                profile=page_text,
-            )
-
-        await self._navigator._navigate_to_page(invite_url)
-
-        submitted, note_sent, note_limit_message = await self._submit_invite_dialog(
-            note
-        )
-        if note_limit_message is not None:
-            return _connection_result(
-                url,
-                "custom_note_limit_reached",
-                note_limit_message,
-                note_sent=False,
-                profile=page_text,
-            )
-        if not submitted:
-            return _connection_result(
-                url,
-                "connect_unavailable",
-                "LinkedIn did not open a usable invite dialog for this profile.",
-                profile=page_text,
-            )
-
+    async def _verify_sent(
+        self, username: str, url: str, page_text: str, note_sent: bool
+    ) -> dict[str, Any]:
+        """Verify a submitted invitation landed (Pending, or already accepted)."""
         verified = await self._read_main_profile(username)
         verified_signals = await self._read_action_signals(username)
         if connection.offers_connect(verified_signals):
@@ -1076,4 +1293,365 @@ class ConnectionActions:
             f"Connection request sent. State after send: {verified_state}.",
             note_sent=note_sent,
             profile=verified_text or page_text,
+        )
+
+    async def connect_with_person(
+        self,
+        username: str,
+        *,
+        note: str | None = None,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Send a LinkedIn connection request or accept an incoming one.
+
+        Detection is locale-independent: classification uses URL patterns
+        (vanityName invite anchor, edit-intro anchor), ``componentkey``
+        invitation-state tokens, icon identifiers and ARIA-attribute presence
+        on top-card controls. Nothing is ever sent unless LinkedIn exposed a
+        Connect control for this profile, and Pending / already-connected
+        profiles never reach a write.
+
+        Order of attempts:
+
+        1. Connect visible in the top card: open the
+           ``/preload/custom-invite/?vanityName=`` deeplink and submit its
+           dialog. If that dialog is missing or does not submit, re-read the
+           profile and, only while it still offers Connect, click the
+           top-card Connect control (else the More-menu item) and submit the
+           dialog that opens.
+        2. No Connect in the top card, whatever state was read: open the More
+           menu, find the Connect item structurally, click it and submit the
+           dialog (blank Send, or "Add a note" when a note is given). A
+           Pending item there reports ``pending``.
+        3. Otherwise ``pending`` (sent-invitations list), ``already_connected``
+           or ``connect_unavailable``.
+
+        Every send is verified by re-reading the profile for Pending.
+
+        With ``dry_run`` the same detection runs, the More menu is opened and
+        scanned, and the call stops before any Connect, Accept or Send click,
+        returning ``status: "dry_run"`` (Connect reachable) or the state it
+        read, with ``dry_run: true`` and a ``detection`` report.
+        """
+        username = normalize_person_identifier(username)
+        url = person_profile_url(username, "/")
+        detection: dict[str, Any] = {}
+
+        def result(status: str, message: str, **kwargs: Any) -> dict[str, Any]:
+            out = _connection_result(url, status, message, **kwargs)
+            if dry_run:
+                out["dry_run"] = True
+                out["detection"] = detection
+            return out
+
+        profile = await self._read_main_profile(username)
+        page_text = profile.get("sections", {}).get("main_profile", "")
+        if not page_text:
+            return result("unavailable", "Could not read profile page.")
+
+        vanity = self._profile_vanity(username)
+        signals = await self._read_action_signals(username)
+        state = connection.detect_connection_state(signals)
+        detection["state"] = state
+        detection["profile_vanity"] = vanity
+        detection["top_card_connect"] = connection.offers_connect(signals)
+        logger.info(
+            "Connection signals for %s: state=%s signals=%s", username, state, signals
+        )
+
+        if state == "self_profile":
+            return result(
+                "connect_unavailable",
+                "Cannot send a connection request to your own profile.",
+                profile=page_text,
+            )
+        if state == "pending":
+            return result(
+                "pending",
+                "A connection request is already pending for this profile.",
+                profile=page_text,
+            )
+
+        if state == "incoming_request":
+            if dry_run:
+                return result(
+                    "dry_run",
+                    "Dry run: an incoming invitation would be accepted; "
+                    "nothing was clicked.",
+                    profile=page_text,
+                )
+            return await self._accept_incoming(username, url, page_text)
+
+        invite_url = (
+            "https://www.linkedin.com/preload/custom-invite/"
+            f"?vanityName={quote_plus(vanity)}"
+        )
+
+        if connection.offers_connect(signals):
+            detection["connect_via"] = "top_card"
+            if dry_run:
+                return result(
+                    "dry_run",
+                    "Dry run: Connect is visible in the top card; nothing was "
+                    "clicked or sent.",
+                    profile=page_text,
+                )
+            await self._navigator._navigate_to_page(invite_url)
+            submitted, note_sent, note_limit_message = await self._submit_invite_dialog(
+                note
+            )
+            if note_limit_message is not None:
+                return result(
+                    "custom_note_limit_reached",
+                    note_limit_message,
+                    note_sent=False,
+                    profile=page_text,
+                )
+            if submitted:
+                return await self._verify_sent(username, url, page_text, note_sent)
+            # The deeplink did not give a usable dialog. Before trying again
+            # by click, make sure the first attempt did not land after all.
+            logger.info(
+                "Custom-invite dialog for %s did not submit; falling back to "
+                "the Connect control on the profile",
+                username,
+            )
+            state, profile = await self._settled_state(username)
+            page_text = profile.get("sections", {}).get("main_profile", "") or page_text
+            if state == "pending":
+                return result(
+                    "connected",
+                    "Connection request sent. State after send: pending.",
+                    note_sent=False,
+                    profile=page_text,
+                )
+            if state == "already_connected":
+                if await self._pending_elsewhere(username, vanity):
+                    return result(
+                        "connected",
+                        "Connection request sent. State after send: pending.",
+                        note_sent=False,
+                        profile=page_text,
+                    )
+                return result(
+                    "already_connected",
+                    "You are already connected with this profile.",
+                    profile=page_text,
+                )
+            if await self._mark_top_card_connect(vanity):
+                if await self._click_connect_target():
+                    return await self._finish_click_send(
+                        username, url, page_text, note, invite_url, deeplink_tried=True
+                    )
+            # No top-card control to click: the More menu may hold it.
+            report, ready = await self._probe_more_menu(vanity, mark=True)
+            detection["more_menu"] = report
+            if ready and await self._click_connect_target():
+                return await self._finish_click_send(
+                    username, url, page_text, note, invite_url, deeplink_tried=True
+                )
+            if ready:
+                await self._close_menu()
+            return result(
+                "connect_unavailable",
+                "LinkedIn did not open a usable invite dialog for this profile.",
+                profile=page_text,
+            )
+
+        # No Connect in the top card. Whatever state was read, the More menu
+        # is the next place LinkedIn puts Connect (and sometimes Pending).
+        report, ready = await self._probe_more_menu(vanity, mark=not dry_run)
+        detection["more_menu"] = report
+        logger.info("More-menu scan for %s: %s", username, report)
+        if report.get("pending"):
+            return result(
+                "pending",
+                "A connection request is already pending for this profile.",
+                profile=page_text,
+            )
+        chosen = report.get("connect")
+        if chosen:
+            detection["connect_via"] = "more_menu"
+            if chosen.get("invite_href"):
+                invite_url = chosen["invite_href"]
+            if dry_run:
+                return result(
+                    "dry_run",
+                    "Dry run: Connect is reachable in the More menu "
+                    f"(signal: {chosen.get('connect_signal')}); nothing was "
+                    "clicked or sent.",
+                    profile=page_text,
+                )
+            if ready and await self._click_connect_target():
+                return await self._finish_click_send(
+                    username, url, page_text, note, invite_url, deeplink_tried=False
+                )
+            if ready:
+                await self._close_menu()
+
+        # Nothing to click. Pending can hide where no probe sees it, so the
+        # sent-invitations list settles it before any other answer.
+        if await self._pending_elsewhere(username, vanity):
+            return result(
+                "pending",
+                "A connection request is already pending for this profile.",
+                profile=page_text,
+            )
+        if state == "already_connected":
+            return result(
+                "already_connected",
+                "You are already connected with this profile.",
+                profile=page_text,
+            )
+        if note and not dry_run:
+            # Open the deeplink only as a non-submitting probe so the
+            # Premium note-quota block can be reported without sending from
+            # a profile that exposed no Connect.
+            logger.info(
+                "No Connect control for %s; probing custom-invite deeplink "
+                "because a personalized note was requested",
+                username,
+            )
+            await self._navigator._navigate_to_page(invite_url)
+            note_limit_message = await self._probe_invite_note_limit()
+            if note_limit_message is not None:
+                return result(
+                    "custom_note_limit_reached",
+                    note_limit_message,
+                    note_sent=False,
+                    profile=page_text,
+                )
+        return result(
+            "connect_unavailable",
+            "LinkedIn did not expose a usable Connect action for this profile.",
+            profile=page_text,
+        )
+
+    async def _finish_click_send(
+        self,
+        username: str,
+        url: str,
+        page_text: str,
+        note: str | None,
+        invite_url: str,
+        *,
+        deeplink_tried: bool,
+    ) -> dict[str, Any]:
+        """Finish a send after a Connect control was clicked.
+
+        The click normally opens the invite dialog. When it does not, the
+        profile is re-read first: LinkedIn sometimes sends without a dialog,
+        and a profile that already shows Pending must never be sent again.
+        Only while Connect is still offered is the deeplink tried, once, and
+        only if it was not the attempt that already failed.
+        """
+        if await self._dialog_is_open(timeout=5000):
+            submitted, note_sent, note_limit_message = await self._submit_invite_dialog(
+                note
+            )
+            if note_limit_message is not None:
+                return _connection_result(
+                    url,
+                    "custom_note_limit_reached",
+                    note_limit_message,
+                    note_sent=False,
+                    profile=page_text,
+                )
+            if submitted:
+                return await self._verify_sent(username, url, page_text, note_sent)
+            return _connection_result(
+                url,
+                "connect_unavailable",
+                "LinkedIn did not open a usable invite dialog for this profile.",
+                profile=page_text,
+            )
+
+        state, profile = await self._settled_state(username)
+        text = profile.get("sections", {}).get("main_profile", "") or page_text
+        vanity = self._profile_vanity(username)
+        if state == "pending" or (
+            state != "connectable" and await self._pending_elsewhere(username, vanity)
+        ):
+            return _connection_result(
+                url,
+                "connected",
+                "Connection request sent without a dialog. State after send: pending.",
+                note_sent=False,
+                profile=text,
+            )
+        if state == "already_connected":
+            return _connection_result(
+                url,
+                "already_connected",
+                "You are already connected with this profile.",
+                profile=text,
+            )
+        if not deeplink_tried and state == "connectable":
+            await self._navigator._navigate_to_page(invite_url)
+            submitted, note_sent, note_limit_message = await self._submit_invite_dialog(
+                note
+            )
+            if note_limit_message is not None:
+                return _connection_result(
+                    url,
+                    "custom_note_limit_reached",
+                    note_limit_message,
+                    note_sent=False,
+                    profile=text,
+                )
+            if submitted:
+                return await self._verify_sent(username, url, text, note_sent)
+        return _connection_result(
+            url,
+            "connect_unavailable",
+            "LinkedIn did not open a usable invite dialog for this profile.",
+            profile=text,
+        )
+
+    async def _accept_incoming(
+        self, username: str, url: str, page_text: str
+    ) -> dict[str, Any]:
+        """Accept an incoming invitation and verify the 1st-degree transition."""
+        # Accept clicks the first labeled button in the fingerprinted
+        # row. There is deliberately no locale-text fallback: clicking
+        # a button matched by exact text anywhere in the page risks
+        # hitting the wrong control (or the Ignore button in another
+        # locale), and accepting/ignoring is irreversible. When the
+        # fingerprint does not match we report send_failed rather than
+        # guess.
+        clicked = await self._click_incoming_accept()
+        if not clicked:
+            return _connection_result(
+                url,
+                "send_failed",
+                "Could not find or click the Accept button.",
+                profile=page_text,
+            )
+        # LinkedIn propagates the accepted state asynchronously; an
+        # immediate re-read can still render the old top card and
+        # would report send_failed for a successful accept (observed
+        # live 2026-06-11). Verify with one settle retry.
+        verified_text = ""
+        verified_state = None
+        for attempt in range(2):
+            if attempt:
+                await asyncio.sleep(3.0)
+            verified = await self._read_main_profile(username)
+            verified_text = verified.get("sections", {}).get("main_profile", "")
+            verified_signals = await self._read_action_signals(username)
+            verified_state = connection.detect_connection_state(verified_signals)
+            if verified_state == "already_connected":
+                break
+        if verified_state != "already_connected":
+            return _connection_result(
+                url,
+                "send_failed",
+                "Accepted, but the profile did not transition to 1st-degree.",
+                profile=verified_text or page_text,
+            )
+        return _connection_result(
+            url,
+            "accepted",
+            "Connection request accepted.",
+            profile=verified_text,
         )

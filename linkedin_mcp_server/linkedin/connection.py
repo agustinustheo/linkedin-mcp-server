@@ -137,7 +137,8 @@ def detect_connection_state(signals: ActionSignals) -> ConnectionState:
     7. ``follow_only`` — compose anchor present in action root and at
        least one labeled, non-expander action ``<button>`` (Follow / Save
        in Sales Navigator), but no Connect control. ``connect_with_person``
-       opens the More menu and re-reads, because Connect often sits there.
+       opens the More menu, because Connect often sits there — as it does
+       for every state without a top-card Connect, not only this one.
     8. ``unavailable`` — fallthrough (e.g. profile pages where the
        action area could not be located at all).
     """

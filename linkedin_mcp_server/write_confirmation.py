@@ -78,7 +78,12 @@ def _is_dry_run(arguments: Mapping[str, Any]) -> bool:
         return False
 
 
-def _connect(arguments: Mapping[str, Any]) -> str:
+def _connect(arguments: Mapping[str, Any]) -> str | None:
+    try:
+        if _BOOL.validate_python(arguments.get("dry_run", False)) is True:
+            return None
+    except ValidationError:
+        pass
     prompt = f"Send a connection invitation to {_person(arguments)}, or accept theirs?"
     note = arguments.get("note")
     return prompt if note is None else f"{prompt}\n\nNote:\n{note}"

@@ -40,12 +40,13 @@ def _server(ran: list[tuple[str, dict[str, Any]]]) -> FastMCP:
 
     @mcp.tool
     async def connect_with_person(
-        linkedin_username: str, note: str | None = None
+        linkedin_username: str, note: str | None = None, dry_run: bool = False
     ) -> dict[str, bool]:
         ran.append(
             (
                 "connect_with_person",
-                {"linkedin_username": linkedin_username, "note": note},
+                {"linkedin_username": linkedin_username, "note": note}
+                | ({"dry_run": True} if dry_run else {}),
             )
         )
         return {"done": True}
@@ -209,6 +210,25 @@ async def test_a_dry_run_asks_nothing(mode: str, protocol: str, name: str):
     assert not result.is_error
     assert user.prompts == []
     assert [tool for tool, _ in ran] == [name]
+
+
+@_BOTH_ERAS
+async def test_a_connect_dry_run_asks_nothing(mode: str, protocol: str):
+    # A dry run clicks no Connect, Accept or Send, so there is nothing to
+    # confirm; a declined prompt must not stop the read either.
+    user = _User(ElicitResult(action="decline"))
+    arguments = dict(dict(_WRITES)["connect_with_person"], dry_run=True)
+
+    result, ran = await _call(mode, protocol, "connect_with_person", arguments, user)
+
+    assert not result.is_error
+    assert user.prompts == []
+    assert ran == [
+        (
+            "connect_with_person",
+            {"linkedin_username": "someone", "note": "Hi", "dry_run": True},
+        )
+    ]
 
 
 @_BOTH_ERAS

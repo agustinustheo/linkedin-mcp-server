@@ -286,6 +286,7 @@ def register_person_tools(
         linkedin_username: str,
         ctx: Context,
         note: str | None = None,
+        dry_run: bool = False,
     ) -> dict[str, Any]:
         """
         Send a LinkedIn connection request or accept an incoming one.
@@ -297,13 +298,16 @@ def register_person_tools(
             linkedin_username: LinkedIn username (e.g., "stickerdaniel", "williamhgates"). A full profile URL is accepted too and is reduced to the username.
             ctx: FastMCP context for progress reporting
             note: Optional note to include with the invitation
+            dry_run: When true, read the profile, open its More menu and find
+                the Connect control, but click nothing that sends or accepts
+                (status dry_run when Connect is reachable). The result carries
+                dry_run: true and a detection report. Default false.
 
         Returns:
             Dict with url, status, message, and note_sent.
-            Statuses: pending, already_connected, follow_only,
-            connect_unavailable, unavailable, send_failed,
-            note_not_supported, custom_note_limit_reached,
-            connected, or accepted.
+            Statuses: pending, already_connected, connect_unavailable,
+            unavailable, send_failed, custom_note_limit_reached, connected,
+            accepted, or dry_run.
 
             ``connected`` means this call submitted the invitation and the
             re-read profile no longer exposes Connect; it does not mean a
@@ -326,9 +330,10 @@ def register_person_tools(
         linkedin_username = normalize_person_identifier(linkedin_username)
         extractor = await get_ready_extractor(ctx, tool_name="connect_with_person")
         logger.info(
-            "Connecting with person: %s (note=%s)",
+            "Connecting with person: %s (note=%s, dry_run=%s)",
             linkedin_username,
             note is not None,
+            dry_run,
         )
 
         await ctx.report_progress(
@@ -340,6 +345,7 @@ def register_person_tools(
         result = await extractor.connect_with_person(
             linkedin_username,
             note=note,
+            dry_run=dry_run,
         )
 
         await ctx.report_progress(progress=100, total=100, message="Complete")

@@ -26,6 +26,15 @@ from linkedin_mcp_server.linkedin.session import PageSession
 
 from .support.navigation import held_in
 
+
+@pytest.fixture(autouse=True)
+def _no_menu_rescan_wait(monkeypatch):
+    """The lazy-item re-scan waits between tries; nothing here renders late."""
+    monkeypatch.setattr(
+        "linkedin_mcp_server.linkedin.connection_actions._MENU_SCAN_INTERVAL_S", 0
+    )
+
+
 PREMIUM_MESSAGE = (
     "Wysyłaj nieograniczoną liczbę spersonalizowanych zaproszeń dzięki Premium"
 )
@@ -92,6 +101,21 @@ def _signals(
         has_connect_control=connect_control,
         has_pending_control=pending_control,
     )
+
+
+def _menu(
+    signal: str | None = "key",
+    *,
+    pending: bool = False,
+    invite_href: str | None = None,
+) -> dict[str, Any]:
+    """What ``_scan_more_menu`` reports for one open More menu."""
+    connect = (
+        None
+        if signal is None or pending
+        else {"index": 2, "connect_signal": signal, "invite_href": invite_href}
+    )
+    return {"menus": 1, "items": [], "pending": pending, "connect": connect}
 
 
 def _not_on_sent_list(actions: ConnectionActions):
@@ -417,10 +441,8 @@ class TestConnectWithPerson:
         assert "own profile" in result["message"]
 
     async def test_connect_via_more_menu(self, mock_page):
-        """Follow-primary profile with Connect under More: detection sees
-        no invite anchor initially, _open_more_menu surfaces it, deeplink
-        fires."""
-        # Pre-More: Follow primary, Connect hidden under the More dropdown.
+        """Follow-primary profile with Connect under More: the menu item is
+        clicked and the dialog it opens is submitted; no deeplink."""
         pre = "Christian\n\n· 2nd\n\nFounder\n\nFollow\nMessage\nMore\n"
         post = "Christian\n\n· 2nd\n\nFounder\n\nMessage\nPending\nMore\n"
         actions = _actions(mock_page, _reads(pre, post))
@@ -431,12 +453,10 @@ class TestConnectWithPerson:
                 "_read_action_signals",
                 new_callable=AsyncMock,
                 # 1st: follow_only (compose+labeled, no invite).
-                # 2nd: post-More reread reveals invite anchor.
-                # 3rd: post-deeplink verification — invite anchor gone.
+                # 2nd: post-send verification, Pending keyed.
                 side_effect=[
                     _signals(compose=True, labeled_action=True),
-                    _signals(invite=True, compose=True, labeled_action=True),
-                    _signals(),
+                    _signals(compose=True, labeled_anchor=True, pending_control=True),
                 ],
             ),
             patch.object(
@@ -445,6 +465,15 @@ class TestConnectWithPerson:
                 new_callable=AsyncMock,
                 return_value=True,
             ) as mock_open_more,
+            patch.object(
+                actions, "_scan_more_menu", new_callable=AsyncMock, return_value=_menu()
+            ),
+            patch.object(
+                actions,
+                "_click_connect_target",
+                new_callable=AsyncMock,
+                return_value=True,
+            ) as mock_click,
             patch.object(
                 PageNavigator, "_navigate_to_page", new_callable=AsyncMock
             ) as mock_nav,
@@ -465,11 +494,8 @@ class TestConnectWithPerson:
 
         assert result["status"] == "connected"
         mock_open_more.assert_awaited_once()
-        # Deeplink fired exactly once.
-        assert mock_nav.await_count == 1
-        await_args = mock_nav.await_args
-        assert await_args is not None
-        assert "preload/custom-invite" in await_args.args[0]
+        mock_click.assert_awaited_once()
+        mock_nav.assert_not_awaited()
 
     async def test_follow_only_after_more_does_not_send(self, mock_page):
         """Pending or genuinely follow-only profile: invite anchor never
@@ -699,48 +725,26 @@ class TestConnectWithPerson:
         mock_nav.assert_not_awaited()
         mock_submit.assert_not_awaited()
 
-    @pytest.mark.parametrize(
-        ("first", "after_more", "opens_more"),
-        [
-            # Rudyansyah-shaped top card: Connect is a keyed labeled <a>,
-            # Message, and a labeled More expander.
-            (
-                _signals(compose=True, labeled_anchor=True, connect_control=True),
-                None,
-                False,
-            ),
-            # Beja-shaped top card: Message + Follow + More; Connect is a
-            # keyed menu item that only exists once More is open.
-            (
-                _signals(compose=True, labeled_action=True),
-                _signals(compose=True, labeled_action=True, connect_control=True),
-                True,
-            ),
-        ],
-        ids=["connect-in-top-card", "connect-under-more"],
-    )
-    async def test_keyed_connect_control_opens_the_write_gate(
-        self, mock_page, first, after_more, opens_more
-    ):
+    async def test_keyed_connect_in_the_top_card_opens_the_write_gate(self, mock_page):
         """Regression (2026-12-02): a keyed Connect control without the legacy
-        custom-invite anchor is connectable, in the top card or under More."""
+        custom-invite anchor is connectable; the deeplink sends it."""
         text = "Rudy\n\n· 2nd\n\nEngineer\n\nConnect\nMessage\nMore\n"
         post = "Rudy\n\n· 2nd\n\nEngineer\n\nMessage\nPending\nMore\n"
         actions = _actions(mock_page, _reads(text, post))
-        reads = [first] + ([after_more] if after_more else [])
-        reads.append(_signals(compose=True, labeled_anchor=True, pending_control=True))
 
         with (
             patch.object(
                 actions,
                 "_read_action_signals",
                 new_callable=AsyncMock,
-                side_effect=reads,
+                side_effect=[
+                    _signals(compose=True, labeled_anchor=True, connect_control=True),
+                    _signals(compose=True, labeled_anchor=True, pending_control=True),
+                ],
             ),
             patch.object(
                 actions, "_open_more_menu", new_callable=AsyncMock, return_value=True
             ) as mock_open_more,
-            patch.object(actions, "_press_escape", new_callable=AsyncMock),
             patch.object(
                 PageNavigator, "_navigate_to_page", new_callable=AsyncMock
             ) as mock_nav,
@@ -756,7 +760,7 @@ class TestConnectWithPerson:
 
         assert result["status"] == "connected"
         assert "pending" in result["message"]
-        assert mock_open_more.await_count == (1 if opens_more else 0)
+        mock_open_more.assert_not_awaited()
         mock_nav.assert_awaited_once_with(
             "https://www.linkedin.com/preload/custom-invite/?vanityName=testuser"
         )
@@ -1486,3 +1490,305 @@ class TestInviteDialog:
         # primary button (index 1) to send.
         assert clicks == [0, 1]
         textarea_locator.fill.assert_awaited_once()
+
+
+class TestMoreMenuAndFallback:
+    """The More-menu path for every state without a visible Connect, the
+    click fallback when the deeplink dialog does not submit, and dry_run."""
+
+    TEXT = "Pat\n\n· 2nd\n\nCTO\n\nMessage\nFollow\nMore\n"
+    POST = "Pat\n\n· 2nd\n\nCTO\n\nMessage\nPending\nMore\n"
+    FOLLOW = _signals(compose=True, labeled_action=True)
+    PENDING = _signals(compose=True, labeled_anchor=True, pending_control=True)
+    TOP_CONNECT = _signals(compose=True, labeled_anchor=True, connect_control=True)
+
+    def _patches(self, actions, *, signals, menu=None, click=True, submit=None):
+        return (
+            patch.object(
+                actions,
+                "_read_action_signals",
+                new_callable=AsyncMock,
+                side_effect=signals,
+            ),
+            patch.object(
+                actions,
+                "_open_more_menu",
+                new_callable=AsyncMock,
+                return_value=menu is not None,
+            ),
+            patch.object(
+                actions,
+                "_scan_more_menu",
+                new_callable=AsyncMock,
+                return_value=menu or {},
+            ),
+            patch.object(
+                actions,
+                "_click_connect_target",
+                new_callable=AsyncMock,
+                return_value=click,
+            ),
+            patch.object(
+                actions,
+                "_mark_top_card_connect",
+                new_callable=AsyncMock,
+                return_value=False,
+            ),
+            patch.object(actions, "_press_escape", new_callable=AsyncMock),
+            patch.object(PageNavigator, "_navigate_to_page", new_callable=AsyncMock),
+            patch.object(
+                actions,
+                "_submit_invite_dialog",
+                new_callable=AsyncMock,
+                side_effect=submit or [(True, False, None)],
+            ),
+            patch.object(
+                actions, "_dialog_is_open", new_callable=AsyncMock, return_value=True
+            ),
+            patch.object(
+                actions,
+                "_probe_invite_note_limit",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+        )
+
+    async def _run(self, actions, patches, **kwargs):
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            mocks = [stack.enter_context(p) for p in patches]
+            stack.enter_context(_not_on_sent_list(actions))
+            result = await actions.connect_with_person("testuser", **kwargs)
+        names = [
+            "signals",
+            "open_more",
+            "scan",
+            "click",
+            "mark_top",
+            "escape",
+            "nav",
+            "submit",
+            "dialog",
+            "probe",
+        ]
+        return result, dict(zip(names, mocks, strict=True))
+
+    @pytest.mark.parametrize(
+        "first",
+        [
+            # A labeled anchor that carries no recognised key (unavailable):
+            # the old flow never opened More for it.
+            _signals(compose=True, labeled_anchor=True),
+            # Message only, structurally 1st-degree: Connect in More means not.
+            _signals(compose=True),
+            # No action root found at all.
+            _signals(),
+        ],
+        ids=["unavailable-labeled-anchor", "reads-connected", "no-action-root"],
+    )
+    async def test_more_menu_is_tried_whatever_the_state(self, mock_page, first):
+        actions = _actions(mock_page, _reads(self.TEXT, self.POST))
+        result, m = await self._run(
+            actions, self._patches(actions, signals=[first, self.PENDING], menu=_menu())
+        )
+
+        assert result["status"] == "connected", result
+        m["open_more"].assert_awaited_once()
+        m["click"].assert_awaited_once()
+        m["submit"].assert_awaited_once()
+        m["nav"].assert_not_awaited()
+
+    async def test_a_connected_profile_with_no_connect_in_more_is_connected(
+        self, mock_page
+    ):
+        actions = _actions(mock_page, _reads(self.TEXT))
+        result, m = await self._run(
+            actions,
+            self._patches(actions, signals=[_signals(compose=True)], menu=_menu(None)),
+        )
+
+        assert result["status"] == "already_connected"
+        m["click"].assert_not_awaited()
+        m["submit"].assert_not_awaited()
+
+    async def test_pending_in_the_menu_is_pending_and_nothing_is_clicked(
+        self, mock_page
+    ):
+        actions = _actions(mock_page, _reads(self.TEXT))
+        result, m = await self._run(
+            actions,
+            self._patches(actions, signals=[self.FOLLOW], menu=_menu(pending=True)),
+        )
+
+        assert result["status"] == "pending"
+        m["click"].assert_not_awaited()
+        m["nav"].assert_not_awaited()
+        m["submit"].assert_not_awaited()
+
+    async def test_dry_run_stops_before_the_connect_click(self, mock_page):
+        actions = _actions(mock_page, _reads(self.TEXT))
+        result, m = await self._run(
+            actions,
+            self._patches(actions, signals=[self.FOLLOW], menu=_menu()),
+            note="Hi",
+            dry_run=True,
+        )
+
+        assert result["status"] == "dry_run"
+        assert result["dry_run"] is True
+        assert result["detection"]["connect_via"] == "more_menu"
+        assert result["detection"]["state"] == "follow_only"
+        m["scan"].assert_awaited_with("testuser", mark=False)
+        m["click"].assert_not_awaited()
+        m["submit"].assert_not_awaited()
+        m["nav"].assert_not_awaited()
+        m["probe"].assert_not_awaited()
+
+    async def test_dry_run_with_connect_in_the_top_card_opens_nothing(self, mock_page):
+        actions = _actions(mock_page, _reads(self.TEXT))
+        result, m = await self._run(
+            actions, self._patches(actions, signals=[self.TOP_CONNECT]), dry_run=True
+        )
+
+        assert result["status"] == "dry_run"
+        assert result["detection"]["connect_via"] == "top_card"
+        m["nav"].assert_not_awaited()
+        m["submit"].assert_not_awaited()
+
+    async def test_dry_run_reports_pending_and_connected_as_they_are(self, mock_page):
+        actions = _actions(mock_page, _reads(self.TEXT))
+        result, _ = await self._run(
+            actions, self._patches(actions, signals=[self.PENDING]), dry_run=True
+        )
+        assert (result["status"], result["dry_run"]) == ("pending", True)
+
+    async def test_dry_run_never_accepts_an_incoming_invitation(self, mock_page):
+        actions = _actions(mock_page, _reads(self.TEXT))
+        with patch.object(
+            actions, "_click_incoming_accept", new_callable=AsyncMock
+        ) as accept:
+            result, _ = await self._run(
+                actions,
+                self._patches(actions, signals=[_signals(incoming_row=True)]),
+                dry_run=True,
+            )
+        assert result["status"] == "dry_run"
+        accept.assert_not_awaited()
+
+    async def test_dry_run_without_connect_anywhere_is_connect_unavailable(
+        self, mock_page
+    ):
+        actions = _actions(mock_page, _reads(self.TEXT))
+        result, m = await self._run(
+            actions,
+            self._patches(actions, signals=[self.FOLLOW], menu=_menu(None)),
+            note="Hi",
+            dry_run=True,
+        )
+        assert result["status"] == "connect_unavailable"
+        m["probe"].assert_not_awaited()
+
+    async def test_a_deeplink_dialog_that_does_not_submit_falls_back_to_the_menu(
+        self, mock_page
+    ):
+        # jennyungca / cmckewon on 2026-12-05: Connect found, the deeplink's
+        # dialog never submitted, and the call gave up.
+        actions = _actions(mock_page, _reads(self.TEXT, self.TEXT, self.POST))
+        result, m = await self._run(
+            actions,
+            self._patches(
+                actions,
+                signals=[self.TOP_CONNECT, self.TOP_CONNECT, self.PENDING],
+                menu=_menu(),
+                submit=[(False, False, None), (True, False, None)],
+            ),
+        )
+
+        assert result["status"] == "connected", result
+        m["mark_top"].assert_awaited_once()
+        m["click"].assert_awaited_once()
+        assert m["submit"].await_count == 2
+        m["nav"].assert_awaited_once()  # the deeplink, once
+
+    async def test_a_failed_deeplink_that_landed_anyway_is_not_sent_again(
+        self, mock_page
+    ):
+        actions = _actions(mock_page, _reads(self.TEXT, self.POST))
+        result, m = await self._run(
+            actions,
+            self._patches(
+                actions,
+                signals=[self.TOP_CONNECT, self.PENDING],
+                menu=_menu(),
+                submit=[(False, False, None)],
+            ),
+        )
+
+        assert result["status"] == "connected"
+        assert "pending" in result["message"]
+        m["click"].assert_not_awaited()
+        m["open_more"].assert_not_awaited()
+        assert m["submit"].await_count == 1
+
+    async def test_a_menu_click_without_a_dialog_that_landed_is_not_resent(
+        self, mock_page
+    ):
+        actions = _actions(mock_page, _reads(self.TEXT, self.POST))
+        patches = self._patches(
+            actions, signals=[self.FOLLOW, self.PENDING], menu=_menu()
+        )
+        patches = patches[:8] + (
+            patch.object(
+                actions, "_dialog_is_open", new_callable=AsyncMock, return_value=False
+            ),
+            patches[9],
+        )
+        result, m = await self._run(actions, patches)
+
+        assert result["status"] == "connected"
+        assert "without a dialog" in result["message"]
+        m["nav"].assert_not_awaited()
+        m["submit"].assert_not_awaited()
+
+    async def test_a_menu_click_without_a_dialog_tries_the_deeplink_once(
+        self, mock_page
+    ):
+        actions = _actions(mock_page, _reads(self.TEXT, self.TEXT, self.POST))
+        patches = self._patches(
+            actions,
+            signals=[self.FOLLOW, self.TOP_CONNECT, self.PENDING],
+            menu=_menu(
+                invite_href="https://www.linkedin.com/preload/custom-invite/?vanityName=testuser"
+            ),
+        )
+        patches = patches[:8] + (
+            patch.object(
+                actions, "_dialog_is_open", new_callable=AsyncMock, return_value=False
+            ),
+            patches[9],
+        )
+        result, m = await self._run(actions, patches)
+
+        assert result["status"] == "connected"
+        m["nav"].assert_awaited_once_with(
+            "https://www.linkedin.com/preload/custom-invite/?vanityName=testuser"
+        )
+        m["submit"].assert_awaited_once()
+
+    async def test_the_note_limit_is_surfaced_on_the_menu_path(self, mock_page):
+        actions = _actions(mock_page, _reads(self.TEXT))
+        result, m = await self._run(
+            actions,
+            self._patches(
+                actions,
+                signals=[self.FOLLOW],
+                menu=_menu(),
+                submit=[(False, False, PREMIUM_MESSAGE)],
+            ),
+            note="Hello",
+        )
+
+        assert result["status"] == "custom_note_limit_reached"
+        assert result["message"] == PREMIUM_MESSAGE
+        assert result["note_sent"] is False
