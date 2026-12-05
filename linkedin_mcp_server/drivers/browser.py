@@ -14,10 +14,13 @@ from pathlib import Path
 from collections.abc import Coroutine, Mapping, Sequence
 from typing import Any, TypeVar
 
+from patchright.async_api import TimeoutError as PlaywrightTimeoutError
+
 from linkedin_mcp_server.common_utils import harden_linkedin_tree, secure_mkdir
 from linkedin_mcp_server.core import (
     AuthenticationError,
     BrowserManager,
+    NetworkError,
     OffLinkedInLandingError,
     await_deferring_cancels,
     detect_auth_barrier_quick,
@@ -191,6 +194,39 @@ async def _log_feed_failure_context(
     )
 
 
+#: Chromium's codes for a request that never got an answer. Codes, not page
+#: text, so they read the same in every locale.
+_UNREACHABLE_MARKERS = (
+    "err_timed_out",
+    "err_connection_timed_out",
+    "err_connection_reset",
+    "err_connection_closed",
+    "err_connection_refused",
+    "err_internet_disconnected",
+    "err_network_changed",
+    "err_name_not_resolved",
+    "err_address_unreachable",
+)
+
+
+def _linkedin_never_answered(browser: BrowserManager, error: BaseException) -> bool:
+    """Whether a failed feed navigation got no answer from LinkedIn at all.
+
+    True for a timeout or a connectivity error that left the page off
+    LinkedIn, on the browser's own error page or a blank document. That is
+    the network, not the session: measured on 29 Nov and 4 Dec, when
+    ``ERR_TIMED_OUT`` was read as a dead session and a working login was moved
+    aside. A redirect loop also ends on the error page but is an answer, and
+    a page LinkedIn did serve is judged by its barrier, so neither counts.
+    """
+    if is_linkedin_landing(browser.page.url):
+        return False
+    if isinstance(error, PlaywrightTimeoutError):
+        return True
+    message = str(error).lower()
+    return "timeout" in message or any(m in message for m in _UNREACHABLE_MARKERS)
+
+
 async def _refuse_a_landing_off_linkedin(
     browser: BrowserManager, step: str, *, hostless_too: bool = True
 ) -> None:
@@ -315,6 +351,14 @@ async def _feed_auth_succeeds(
             # caller an AuthenticationError, whose recovery moves the stored
             # profile aside and starts a login through the same broken proxy.
             raise_if_proxy_configured(exc)
+            if _linkedin_never_answered(browser, exc):
+                # A dead session is answered by moving the profile aside and
+                # asking for a login, which a network fault cannot justify.
+                raise NetworkError(
+                    f"LinkedIn could not be reached ({detail.rstrip('.')}). "
+                    "The saved LinkedIn session was not changed; run the tool "
+                    "again once the connection is back."
+                ) from None
         return False
 
 

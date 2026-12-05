@@ -8,8 +8,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from linkedin_mcp_server.config.schema import AppConfig
+from patchright.async_api import TimeoutError as PlaywrightTimeoutError
+
 from linkedin_mcp_server.core.exceptions import (
     AccountRestrictedError,
+    AuthenticationError,
+    NetworkError,
     OffLinkedInLandingError,
     ProxyConnectionError,
 )
@@ -1615,14 +1619,18 @@ class TestTheFeedCheckNeedsLinkedInsPage:
 
     @pytest.mark.asyncio
     async def test_a_failed_request_keeps_its_existing_verdict(self):
-        """The browser's own error page is the failure, not a landing."""
+        """The browser's own error page is the failure, not a landing.
+
+        A redirect loop, which LinkedIn answered; an error with no answer at
+        all is ``TestUnreachableLinkedInKeepsTheSession``.
+        """
         browser = _make_mock_browser()
 
-        async def fail_to_resolve(*_args, **_kwargs):
+        async def loop_redirects(*_args, **_kwargs):
             browser.page.url = "chrome-error://chromewebdata/"
-            raise Exception("net::ERR_NAME_NOT_RESOLVED")
+            raise Exception("net::ERR_TOO_MANY_REDIRECTS")
 
-        browser.page.goto = AsyncMock(side_effect=fail_to_resolve)
+        browser.page.goto = AsyncMock(side_effect=loop_redirects)
 
         with patch(
             "linkedin_mcp_server.drivers.browser.resolve_remember_me_prompt",
@@ -1688,3 +1696,127 @@ class TestTheCookieExportCannotStrandTheProfile:
         # on to the teardown, which is the part that must not be skipped.
         assert exported is False
         assert took < 2, f"the export was still unbounded ({took:.1f}s)"
+
+
+_TIMED_OUT = (
+    "Page.goto: Timeout 30000ms exceeded after the request was sent."  # 4 Dec log
+)
+
+
+class TestUnreachableLinkedInKeepsTheSession:
+    """No answer from LinkedIn is the network, not a signed-out session.
+
+    The feed check used to report False for a timeout that left the browser on
+    its own error page, and the caller moved a working login aside. It
+    happened on 29 Nov and 4 Dec with the same ERR_TIMED_OUT page.
+    """
+
+    @staticmethod
+    def _failing(url: str, error: BaseException) -> MagicMock:
+        browser = _make_mock_browser()
+        browser.page.url = url
+        browser.page.goto = AsyncMock(side_effect=error)
+        return browser
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("url", "error"),
+        [
+            ("chrome-error://chromewebdata/", PlaywrightTimeoutError(_TIMED_OUT)),
+            ("chrome-error://chromewebdata/", Exception(_TIMED_OUT)),
+            ("about:blank", Exception("net::ERR_INTERNET_DISCONNECTED")),
+            ("chrome-error://chromewebdata/", Exception("net::ERR_NAME_NOT_RESOLVED")),
+        ],
+        ids=["timeout", "timeout text", "offline", "dns"],
+    )
+    async def test_no_answer_raises_a_network_error(self, monkeypatch, url, error):
+        monkeypatch.setattr(
+            "linkedin_mcp_server.config.get_config", browser_module.get_config
+        )
+        browser = self._failing(url, error)
+
+        with (
+            patch(
+                "linkedin_mcp_server.drivers.browser.resolve_remember_me_prompt",
+                new_callable=AsyncMock,
+                return_value=False,
+            ),
+            pytest.raises(NetworkError, match="session was not changed"),
+        ):
+            await _feed_auth_succeeds(browser)
+
+    @pytest.mark.asyncio
+    async def test_a_redirect_loop_on_the_error_page_is_still_a_dead_session(
+        self, monkeypatch
+    ):
+        # LinkedIn answered, with redirects a broken session produces.
+        monkeypatch.setattr(
+            "linkedin_mcp_server.config.get_config", browser_module.get_config
+        )
+        browser = self._failing(
+            "chrome-error://chromewebdata/", Exception("net::ERR_TOO_MANY_REDIRECTS")
+        )
+
+        with patch(
+            "linkedin_mcp_server.drivers.browser.resolve_remember_me_prompt",
+            new_callable=AsyncMock,
+            return_value=False,
+        ):
+            assert await _feed_auth_succeeds(browser) is False
+
+    @pytest.mark.asyncio
+    async def test_a_timeout_that_committed_a_login_page_is_still_signed_out(
+        self, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "linkedin_mcp_server.config.get_config", browser_module.get_config
+        )
+        browser = self._failing(
+            "https://www.linkedin.com/login", PlaywrightTimeoutError(_TIMED_OUT)
+        )
+
+        with (
+            patch(
+                "linkedin_mcp_server.drivers.browser.resolve_remember_me_prompt",
+                new_callable=AsyncMock,
+                return_value=False,
+            ),
+            patch(
+                "linkedin_mcp_server.drivers.browser.detect_auth_barrier_quick",
+                new_callable=AsyncMock,
+                return_value="login url",
+            ),
+        ):
+            assert await _feed_auth_succeeds(browser) is False
+
+    @pytest.mark.asyncio
+    async def test_starting_the_browser_keeps_the_stored_session(self, tmp_path):
+        profile_dir = _write_source_state(tmp_path, runtime_id="macos-arm64-host")
+        cookies_before = portable_cookie_path(profile_dir).read_text()
+        browser = self._failing(
+            "chrome-error://chromewebdata/", PlaywrightTimeoutError(_TIMED_OUT)
+        )
+
+        with (
+            patch(
+                "linkedin_mcp_server.drivers.browser.get_runtime_id",
+                return_value="macos-arm64-host",
+            ),
+            patch(
+                "linkedin_mcp_server.drivers.browser.BrowserManager",
+                return_value=browser,
+            ),
+            patch(
+                "linkedin_mcp_server.drivers.browser.resolve_remember_me_prompt",
+                new_callable=AsyncMock,
+                return_value=False,
+            ),
+            pytest.raises(NetworkError) as raised,
+        ):
+            await get_or_create_browser()
+
+        # Not an AuthenticationError: that is what moves the profile aside.
+        assert not isinstance(raised.value, AuthenticationError)
+        assert source_state_path(profile_dir).exists()
+        assert portable_cookie_path(profile_dir).read_text() == cookies_before
+        browser.close.assert_awaited()
