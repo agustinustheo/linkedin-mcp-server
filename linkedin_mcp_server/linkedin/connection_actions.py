@@ -358,6 +358,29 @@ OPEN_MORE_BUTTON_JS = (
 """
 )
 
+# The More button's ``aria-expanded`` value ("true"/"false"), or null when
+# there is no More button. Read before re-clicking, so an opening menu is
+# never toggled shut.
+MORE_EXPANDED_JS = (
+    r"""
+(() => {
+"""
+    + _FIND_ACTION_ROOT_FN_JS
+    + _FIND_MORE_BUTTON_FN_JS
+    + r"""
+  const main = document.querySelector('main');
+  if (!main) return null;
+  const moreBtn = findMoreButton(main);
+  return moreBtn ? moreBtn.getAttribute('aria-expanded') : null;
+})
+"""
+)
+
+# Bounded retry for a More click that landed before the top card hydrated.
+_MORE_OPEN_ATTEMPTS = 3
+_MORE_MENU_WAIT_MS = 2500
+_MORE_RETRY_WAIT_S = 1.0
+
 # Attribute the menu scan and the top-card probe set on the one Connect
 # control they chose, so the click that follows lands on exactly that
 # element through a real (trusted) pointer click. Removed again after the
@@ -774,32 +797,55 @@ class ConnectionActions:
     async def _open_more_menu(self) -> bool:
         """Open the profile's More (three-dot) menu in a locale-independent way.
 
-        Locates the More button structurally as ``actionRoot
-        button[aria-expanded]`` — the action-root walk discriminates the
-        profile More button from any other More-labelled buttons elsewhere
-        on the page (notably the video-player More on profiles with
-        background videos), and ``aria-expanded`` distinguishes the menu
-        opener from primary action buttons (which carry ``aria-label``
-        instead). Returns True iff the click landed and a ``[role='menu']``
-        became visible. The caller is expected to follow up with
-        ``_read_action_signals`` to scan the now-rendered menu items for
-        the vanityName invite anchor; this helper does not classify menu
-        contents itself.
+        Locates the More button structurally (``_FIND_MORE_BUTTON_FN_JS``):
+        a ``button[aria-expanded]`` of the top-card action row, never a
+        cover video's expander. Returns True iff a ``[role='menu']`` became
+        visible.
+
+        A click that lands before LinkedIn has hydrated the top card does
+        nothing (measured live 2026-12-05: right after the profile read the
+        same profiles alternately opened and did not), so the click is
+        retried a bounded number of times. Before each retry the button's
+        ``aria-expanded`` is read: a menu that is opening is waited for,
+        never clicked again, because a second click would close it.
         """
+        for attempt in range(_MORE_OPEN_ATTEMPTS):
+            if attempt:
+                await asyncio.sleep(_MORE_RETRY_WAIT_S)
+                try:
+                    expanded = await self._session.run_on_linkedin(MORE_EXPANDED_JS)
+                except OffLinkedInLandingError:
+                    raise
+                except Exception:
+                    logger.debug("More button state read failed", exc_info=True)
+                    return False
+                if expanded is None:
+                    return False
+                if expanded == "true":
+                    if await self._wait_for_menu():
+                        return True
+                    continue
+            try:
+                clicked = await self._session.run_on_linkedin(OPEN_MORE_BUTTON_JS)
+            except OffLinkedInLandingError:
+                raise
+            except Exception:
+                logger.debug("More button click via JS failed", exc_info=True)
+                return False
+            if not clicked:
+                return False
+            if await self._wait_for_menu():
+                return True
+            logger.debug("More menu did not appear after click %d", attempt + 1)
+        return False
+
+    async def _wait_for_menu(self) -> bool:
         try:
-            clicked = await self._session.run_on_linkedin(OPEN_MORE_BUTTON_JS)
-        except OffLinkedInLandingError:
-            raise
-        except Exception:
-            logger.debug("More button click via JS failed", exc_info=True)
-            return False
-        if not clicked:
-            return False
-        try:
-            await self._session.page.wait_for_selector("[role='menu']", timeout=3000)
+            await self._session.page.wait_for_selector(
+                "[role='menu']", state="visible", timeout=_MORE_MENU_WAIT_MS
+            )
             return True
         except PlaywrightTimeoutError:
-            logger.debug("More menu did not appear after click")
             return False
 
     async def _click_incoming_accept(self) -> bool:

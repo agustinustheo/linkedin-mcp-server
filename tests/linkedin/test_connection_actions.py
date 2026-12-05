@@ -33,6 +33,9 @@ def _no_menu_rescan_wait(monkeypatch):
     monkeypatch.setattr(
         "linkedin_mcp_server.linkedin.connection_actions._MENU_SCAN_INTERVAL_S", 0
     )
+    monkeypatch.setattr(
+        "linkedin_mcp_server.linkedin.connection_actions._MORE_RETRY_WAIT_S", 0
+    )
 
 
 PREMIUM_MESSAGE = (
