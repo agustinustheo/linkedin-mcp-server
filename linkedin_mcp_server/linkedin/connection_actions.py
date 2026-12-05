@@ -380,6 +380,7 @@ MORE_EXPANDED_JS = (
 _MORE_OPEN_ATTEMPTS = 3
 _MORE_MENU_WAIT_MS = 2500
 _MORE_RETRY_WAIT_S = 1.0
+_VISIBLE_MENU_SELECTOR = "[role='menu'] >> visible=true"
 
 # Attribute the menu scan and the top-card probe set on the one Connect
 # control they chose, so the click that follows lands on exactly that
@@ -802,9 +803,7 @@ class ConnectionActions:
         cover video's expander. Returns True iff a ``[role='menu']`` became
         visible.
 
-        A click that lands before LinkedIn has hydrated the top card does
-        nothing (measured live 2026-12-05: right after the profile read the
-        same profiles alternately opened and did not), so the click is
+        A click can land before the menu's trigger is ready, so it is
         retried a bounded number of times. Before each retry the button's
         ``aria-expanded`` is read: a menu that is opening is waited for,
         never clicked again, because a second click would close it.
@@ -840,9 +839,18 @@ class ConnectionActions:
         return False
 
     async def _wait_for_menu(self) -> bool:
+        """Wait for *a* visible ``[role='menu']``.
+
+        Not ``wait_for_selector("[role='menu']")``: that follows the first
+        match only, and a profile with a video carries the player's hidden
+        ``[role='menu']`` inside ``<main>``, ahead of the More menu's portal
+        in document order. Measured live 2026-12-05 under the launchd
+        services' background QoS, where the player mounts first: More was
+        open and its menu visible, and the wait still timed out.
+        """
         try:
             await self._session.page.wait_for_selector(
-                "[role='menu']", state="visible", timeout=_MORE_MENU_WAIT_MS
+                _VISIBLE_MENU_SELECTOR, timeout=_MORE_MENU_WAIT_MS
             )
             return True
         except PlaywrightTimeoutError:
