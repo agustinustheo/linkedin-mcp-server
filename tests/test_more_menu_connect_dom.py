@@ -414,6 +414,65 @@ class TestMoreButton:
         assert await dom_page.evaluate("document.body.dataset.more") == "opened"
 
 
+LATE_ROW = """
+<html><body><main><section><div class="row">
+  <div><a href="/messaging/compose/?x">m</a><button aria-label="f">f</button></div>
+  <div><button aria-expanded="false" onclick="{onclick}">.</button></div>
+</div></section></main><div id="portal"></div></body></html>
+"""
+
+# Counts every click; mounts the menu only once the top card is "hydrated"
+# (from the second click on), as live profiles did right after loading.
+UNHYDRATED_ONCLICK = (
+    "document.body.dataset.clicks = (+document.body.dataset.clicks || 0) + 1;"
+    "if (+document.body.dataset.clicks < 2) return;"
+    "this.setAttribute('aria-expanded', 'true');"
+    "document.getElementById('portal').innerHTML = "
+    "'<div role=&quot;menu&quot;><div role=&quot;menuitem&quot;>x</div></div>'"
+)
+
+# Opens on the first click, but the menu mounts late: a second click would
+# toggle it shut.
+SLOW_ONCLICK = (
+    "document.body.dataset.clicks = (+document.body.dataset.clicks || 0) + 1;"
+    "if (this.getAttribute('aria-expanded') === 'true') {"
+    "  this.setAttribute('aria-expanded', 'false');"
+    "  document.getElementById('portal').innerHTML = ''; return; }"
+    "this.setAttribute('aria-expanded', 'true');"
+    "setTimeout(() => { document.getElementById('portal').innerHTML = "
+    "'<div role=&quot;menu&quot;><div role=&quot;menuitem&quot;>x</div></div>' }, 800)"
+)
+
+
+class TestMoreOpensReliably:
+    @pytest.fixture(autouse=True)
+    def _fast(self, monkeypatch):
+        import linkedin_mcp_server.linkedin.connection_actions as ca
+
+        monkeypatch.setattr(ca, "_MORE_MENU_WAIT_MS", 500)
+        monkeypatch.setattr(ca, "_MORE_RETRY_WAIT_S", 0.1)
+
+    async def test_a_click_before_hydration_is_retried(self, dom_page):
+        await dom_page.set_content(LATE_ROW.format(onclick=UNHYDRATED_ONCLICK))
+        assert await _actions(dom_page)._open_more_menu() is True
+        assert await dom_page.evaluate("document.body.dataset.clicks") == "2"
+
+    async def test_an_opening_menu_is_waited_for_not_clicked_shut(self, dom_page):
+        await dom_page.set_content(LATE_ROW.format(onclick=SLOW_ONCLICK))
+        assert await _actions(dom_page)._open_more_menu() is True
+        assert await dom_page.evaluate("document.body.dataset.clicks") == "1"
+
+    async def test_a_button_that_never_opens_gives_up(self, dom_page):
+        await dom_page.set_content(
+            LATE_ROW.format(
+                onclick="document.body.dataset.clicks = "
+                "(+document.body.dataset.clicks || 0) + 1"
+            )
+        )
+        assert await _actions(dom_page)._open_more_menu() is False
+        assert await dom_page.evaluate("document.body.dataset.clicks") == "3"
+
+
 class TestTopCardFallbackTarget:
     async def test_marks_the_keyed_top_card_connect(self, dom_page):
         row = (
