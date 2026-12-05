@@ -91,6 +91,11 @@
           ],
           "default": null,
           "description": "Optional note to include with the invitation"
+        },
+        "dry_run": {
+          "default": false,
+          "type": "boolean",
+          "description": "When true, read the profile, open its More menu and find\nthe Connect control, but click nothing that sends or accepts\n(status dry_run when Connect is reachable). The result carries\ndry_run: true and a detection report. Default false."
         }
       },
       "required": [
