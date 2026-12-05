@@ -13,6 +13,7 @@ from linkedin_mcp_server.core.exceptions import (
     InvalidReferenceError,
     LinkedInOperationError,
     NetworkError,
+    LinkedInUnreachableError,
     OffLinkedInLandingError,
     PageReadError,
     ProfileNotFoundError,
@@ -77,6 +78,7 @@ _BRANCHES = [
     (ElementNotFoundError("x"), C.PAGE_UNREADABLE),
     (ProxyConnectionError("x"), C.NETWORK),
     (OffLinkedInLandingError("https://portal.example/"), C.NETWORK),
+    (LinkedInUnreachableError("x"), C.NETWORK),
     (NetworkError("x"), C.NETWORK),
     (PageReadError("x"), C.PAGE_UNREADABLE),
     (InvalidReferenceError("x"), C.INVALID_ARGUMENT),
@@ -221,3 +223,16 @@ async def test_a_client_reads_the_code_beside_the_message(
     assert (result.meta or {}).get(ERROR_META_KEY) == marker
     if text is not None:
         assert [block.text for block in result.content] == [text]
+
+
+def test_an_unreachable_linkedin_tells_the_caller_the_session_was_kept():
+    failure = LinkedInUnreachableError(
+        "LinkedIn could not be reached (TimeoutError). "
+        "The saved LinkedIn session was not changed."
+    )
+
+    with pytest.raises(CodedToolError) as caught:
+        raise_tool_error(failure, "get_sent_invitations")
+
+    assert "session was not changed" in str(caught.value)
+    assert caught.value.code is C.NETWORK

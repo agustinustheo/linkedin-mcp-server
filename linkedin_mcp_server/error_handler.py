@@ -33,6 +33,7 @@ from linkedin_mcp_server.core.exceptions import (
     ElementNotFoundError,
     LinkedInOperationError,
     NetworkError,
+    LinkedInUnreachableError,
     OffLinkedInLandingError,
     PageReadError,
     ProfileNotFoundError,
@@ -522,9 +523,11 @@ def _shape_tool_error(exception: Exception, context: str = "") -> NoReturn:
 
     # Also ahead of NetworkError, whose generic text drops the one useful fact:
     # where the browser landed. No issue diagnostics, following
-    # ProxyConnectionError: a portal on the user's network is not a bug.
-    elif isinstance(exception, OffLinkedInLandingError):
-        logger.warning("Navigation ended off LinkedIn%s: %s", ctx, exception)
+    # ProxyConnectionError: a portal on the user's network is not a bug. A
+    # LinkedIn that never answered is the same, and its text says the session
+    # was kept.
+    elif isinstance(exception, (OffLinkedInLandingError, LinkedInUnreachableError)):
+        logger.warning("Navigation got no LinkedIn page%s: %s", ctx, exception)
         raise CodedToolError(str(exception), ErrorCode.NETWORK) from exception
 
     elif isinstance(exception, NetworkError):
