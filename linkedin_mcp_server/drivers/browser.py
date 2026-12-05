@@ -20,8 +20,8 @@ from linkedin_mcp_server.common_utils import harden_linkedin_tree, secure_mkdir
 from linkedin_mcp_server.core import (
     AuthenticationError,
     BrowserManager,
+    LinkedInUnreachableError,
     NetworkError,
-    OffLinkedInLandingError,
     await_deferring_cancels,
     detect_auth_barrier_quick,
     detect_rate_limit,
@@ -259,6 +259,7 @@ async def _feed_auth_succeeds(
     Raises:
         OffLinkedInLandingError: When the navigation ended on a page LinkedIn
             did not serve, which says nothing about the session.
+        LinkedInUnreachableError: When LinkedIn never answered at all.
     """
     try:
         await goto_reporting_proxy_errors(
@@ -297,8 +298,9 @@ async def _feed_auth_succeeds(
             await _log_feed_failure_context(browser, barrier)
             return False
         return True
-    except OffLinkedInLandingError:
-        # Also the recursive retries' refusal, which runs inside this try.
+    except NetworkError:
+        # Also the recursive retries' refusals, which run inside this try: an
+        # off-LinkedIn landing, a proxy fault or no answer, each already final.
         raise
     except Exception as exc:
         # Before anything else: a proxy fault is not a dead session. Returning
@@ -354,7 +356,7 @@ async def _feed_auth_succeeds(
             if _linkedin_never_answered(browser, exc):
                 # A dead session is answered by moving the profile aside and
                 # asking for a login, which a network fault cannot justify.
-                raise NetworkError(
+                raise LinkedInUnreachableError(
                     f"LinkedIn could not be reached ({detail.rstrip('.')}). "
                     "The saved LinkedIn session was not changed; run the tool "
                     "again once the connection is back."

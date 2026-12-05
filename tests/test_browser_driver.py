@@ -13,6 +13,7 @@ from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 from linkedin_mcp_server.core.exceptions import (
     AccountRestrictedError,
     AuthenticationError,
+    LinkedInUnreachableError,
     NetworkError,
     OffLinkedInLandingError,
     ProxyConnectionError,
@@ -1741,9 +1742,37 @@ class TestUnreachableLinkedInKeepsTheSession:
                 new_callable=AsyncMock,
                 return_value=False,
             ),
-            pytest.raises(NetworkError, match="session was not changed"),
+            pytest.raises(LinkedInUnreachableError, match="session was not changed"),
         ):
             await _feed_auth_succeeds(browser)
+
+    @pytest.mark.asyncio
+    async def test_no_answer_after_a_remember_me_retry_is_reported_once(
+        self, monkeypatch
+    ):
+        monkeypatch.setattr(
+            "linkedin_mcp_server.config.get_config", browser_module.get_config
+        )
+        browser = _make_mock_browser()
+
+        async def time_out_on_the_retry(*_args, **_kwargs):
+            if browser.page.goto.await_count == 2:
+                browser.page.url = "chrome-error://chromewebdata/"
+                raise PlaywrightTimeoutError(_TIMED_OUT)
+
+        browser.page.goto = AsyncMock(side_effect=time_out_on_the_retry)
+
+        with (
+            patch(
+                "linkedin_mcp_server.drivers.browser.resolve_remember_me_prompt",
+                new_callable=AsyncMock,
+                side_effect=[True, False],
+            ),
+            pytest.raises(LinkedInUnreachableError) as raised,
+        ):
+            await _feed_auth_succeeds(browser)
+
+        assert str(raised.value).count("could not be reached") == 1
 
     @pytest.mark.asyncio
     async def test_a_redirect_loop_on_the_error_page_is_still_a_dead_session(

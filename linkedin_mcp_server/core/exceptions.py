@@ -106,6 +106,18 @@ class OffLinkedInLandingError(NetworkError):
         self.landed_on = landed_on
 
 
+class LinkedInUnreachableError(NetworkError):
+    """A navigation got no answer from LinkedIn: a timeout or a dropped connection.
+
+    A network error and not an ``AuthenticationError`` for the same reason as
+    :class:`ProxyConnectionError`: no page came back, so nothing says the
+    session is dead, and moving it aside would demand a login the network
+    cannot carry either.
+    """
+
+    pass
+
+
 class PageReadError(LinkedInOperationError):
     """Raised when reading a page fails for various reasons."""
 
