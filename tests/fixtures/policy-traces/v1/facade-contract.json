@@ -40,6 +40,10 @@
         "coroutine": true,
         "signature": "(self, company_name: 'str', keywords: 'str | None' = None) -> 'dict[str, Any]'"
       },
+      "get_connection_count": {
+        "coroutine": true,
+        "signature": "(self) -> 'dict[str, Any]'"
+      },
       "get_conversation": {
         "coroutine": true,
         "signature": "(self, linkedin_username: 'str | None' = None, thread_id: 'str | None' = None, index: 'int' = 0) -> 'dict[str, Any]'"
@@ -136,6 +140,7 @@
       "extract_feed",
       "extract_page",
       "get_company_employees",
+      "get_connection_count",
       "get_conversation",
       "get_easy_apply_form",
       "get_inbox",
@@ -332,6 +337,17 @@
           "required": [
             "company_name"
           ],
+          "type": "object"
+        },
+        "output": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "get_connection_count": {
+        "input": {
+          "additionalProperties": false,
+          "properties": {},
           "type": "object"
         },
         "output": {

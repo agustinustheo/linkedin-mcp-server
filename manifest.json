@@ -57,6 +57,10 @@
       "description": "Get the authenticated user's own LinkedIn profile with optional section selection (experience, education, skills, etc.)"
     },
     {
+      "name": "get_connection_count",
+      "description": "Get the authenticated user's exact number of connections from the connections list header"
+    },
+    {
       "name": "connect_with_person",
       "description": "Send a connection request or accept an incoming one, with optional note"
     },

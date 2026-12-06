@@ -58,6 +58,7 @@ def _make_mock_extractor(result: dict) -> MagicMock:
     mock.send_message = AsyncMock(return_value=result)
     mock.reply_to_conversation = AsyncMock(return_value=result)
     mock.get_my_profile = AsyncMock(return_value=result)
+    mock.get_connection_count = AsyncMock(return_value=result)
     mock.search_companies = AsyncMock(return_value=result)
     mock.get_invitations = AsyncMock(return_value=result)
     mock.withdraw_invitation = AsyncMock(return_value=result)
@@ -324,6 +325,7 @@ _A_VALID_CALL = [
     ("message_archive", "list_message_conversations", {}),
     ("message_archive", "get_message_history", {"thread_id": "2-abc12345"}),
     ("person", "get_my_profile", {}),
+    ("person", "get_connection_count", {}),
     ("company", "get_company_profile", {"company_name": "anthropic"}),
     ("company", "get_company_posts", {"company_name": "anthropic"}),
     ("company", "search_companies", {"keywords": "fintech"}),
@@ -608,6 +610,7 @@ async def test_a_search_filter_refusal_does_not_echo_a_proxy_credential(
     [
         ("person", "get_person_profile", "read_person", {"linkedin_username": "a"}),
         ("person", "get_my_profile", "get_my_profile", {}),
+        ("person", "get_connection_count", "get_connection_count", {}),
         (
             "person",
             "connect_with_person",
@@ -3205,6 +3208,7 @@ class TestToolTimeouts:
         tool_names = (
             "get_person_profile",
             "get_my_profile",
+            "get_connection_count",
             "connect_with_person",
             "get_sidebar_profiles",
             "search_people",

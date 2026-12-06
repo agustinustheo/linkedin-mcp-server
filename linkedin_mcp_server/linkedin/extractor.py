@@ -10,6 +10,7 @@ from linkedin_mcp_server.config.schema import DEFAULT_TOOL_TIMEOUT_SECONDS
 from linkedin_mcp_server.linkedin.capture import SectionCapture
 from linkedin_mcp_server.linkedin.company import CompanyReader
 from linkedin_mcp_server.linkedin.connection_actions import ConnectionActions
+from linkedin_mcp_server.linkedin.connection_count import ConnectionCountReader
 from linkedin_mcp_server.linkedin.content import PageContentReader
 from linkedin_mcp_server.linkedin.contracts import (
     ExtractedSection as ExtractedSection,
@@ -76,6 +77,7 @@ class LinkedInExtractor:
             session, navigator, content, profile_page
         )
         self._invitations = InvitationsReader(session, navigator)
+        self._connection_count = ConnectionCountReader(session, navigator)
         self._withdrawer = InvitationWithdrawer(session, navigator, self._invitations)
         self._message_archive = MessageArchiveReader(session, navigator)
 
@@ -268,6 +270,10 @@ class LinkedInExtractor:
         return await self._invitations.list_invitations(
             direction, offset=offset, limit=limit, tool_timeout=tool_timeout
         )
+
+    async def get_connection_count(self) -> dict[str, Any]:
+        """Read the exact connection count from the connections list header."""
+        return await self._connection_count.get_connection_count()
 
     async def withdraw_invitation(
         self,
