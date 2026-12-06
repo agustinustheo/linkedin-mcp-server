@@ -1308,6 +1308,22 @@ async def _get_my_profile_scenario() -> dict[str, Any]:
     )
 
 
+async def _get_connection_count_scenario() -> dict[str, Any]:
+    name = "get_connection_count__baseline"
+    recorder = TraceRecorder(name, _READ_ONLY_ALLOWED)
+    clock = FakeClock(recorder)
+    page = _page(recorder).script(
+        "evaluate:connection_count_header",
+        {"main": True, "header": ["1,234 connections"], "headings": [], "lines": []},
+    )
+    extractor = _extractor(page)
+    async with boundaries(recorder, clock):
+        with recorder.context("get_connection_count"):
+            result = await extractor.get_connection_count()
+    page.assert_clean()
+    return recorder.trace({"method": "get_connection_count", "arguments": {}}, result)
+
+
 async def _connect_scenario() -> dict[str, Any]:
     name = "connect_with_person__self_profile"
     recorder = TraceRecorder(name, _COMMON_ALLOWED)
@@ -1644,6 +1660,7 @@ TOOL_FACADE_METHODS = {
     "extract_feed",
     "extract_page",
     "get_company_employees",
+    "get_connection_count",
     "get_conversation",
     "get_easy_apply_form",
     "get_inbox",
@@ -1734,6 +1751,7 @@ async def build_policy_traces() -> dict[str, dict[str, Any]]:
         "reply-other-thread.json": await _reply_scenario("other_thread"),
         "connect.json": await _connect_scenario(),
         "get-my-profile.json": await _get_my_profile_scenario(),
+        "get-connection-count.json": await _get_connection_count_scenario(),
         "sidebar-profiles.json": await _sidebar_scenario(),
         "company-employees.json": await _single_capture_facade_scenario(
             "get_company_employees"

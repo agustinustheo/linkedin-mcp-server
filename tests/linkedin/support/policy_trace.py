@@ -680,6 +680,11 @@ def semantic_program_id(program: str) -> str:
         ('[aria-live="assertive"]', "withdraw_alerts"),
         # Ahead of the generic profile-link marker, which all three contain.
         ("const split = (container, own)", "invitation_cards"),
+        ("return { main: true, header, headings, lines }", "connection_count_header"),
+        (
+            "if (/[0-9]/.test(el.innerText || el.textContent || '')) return true;",
+            "connection_count_ready",
+        ),
         ("panes[0].scrollTop = 0", "message_thread_scroll_top"),
         (
             "conversationList.scrollTop = conversationList.scrollHeight",

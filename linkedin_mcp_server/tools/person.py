@@ -396,6 +396,31 @@ def register_person_tools(
 
     @mcp.tool(
         timeout=tool_timeout,
+        title="Get Connection Count",
+        annotations={"readOnlyHint": True, "openWorldHint": True},
+        tags={"person"},
+    )
+    @tool_errors
+    async def get_connection_count(ctx: Context) -> dict[str, Any]:
+        """
+        Get the authenticated user's exact number of 1st-degree connections.
+
+        Loads the connections list once and reads its header ("1,234
+        Connections"); it never clicks or scrolls. Use it instead of
+        get_my_profile when the exact total matters, because the profile
+        shows "500+" past five hundred.
+
+        Returns:
+            Dict with connections (int), raw (the header text it was read
+            from) and source_url. Fails rather than returning a number when
+            the session is not signed in or the header is not found.
+        """
+        extractor = await get_ready_extractor(ctx, tool_name="get_connection_count")
+        logger.info("Reading connection count")
+        return await extractor.get_connection_count()
+
+    @mcp.tool(
+        timeout=tool_timeout,
         title="Get My Profile",
         annotations={"readOnlyHint": True, "openWorldHint": True},
         tags={"person"},

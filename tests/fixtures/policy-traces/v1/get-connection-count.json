@@ -1,0 +1,86 @@
+{
+  "call": {
+    "arguments": {},
+    "method": "get_connection_count"
+  },
+  "events": [
+    {
+      "call": "get_connection_count",
+      "callback_id": "callback-1",
+      "event": "framenavigated",
+      "kind": "listener.add"
+    },
+    {
+      "call": "get_connection_count",
+      "extra": {
+        "target_url": "https://www.linkedin.com/mynetwork/invite-connect/connections/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-before-goto"
+    },
+    {
+      "call": "get_connection_count",
+      "kind": "navigate",
+      "landed_url": "https://www.linkedin.com/mynetwork/invite-connect/connections/",
+      "requested_url": "https://www.linkedin.com/mynetwork/invite-connect/connections/",
+      "timeout_ms": 30000,
+      "wait_until": "domcontentloaded"
+    },
+    {
+      "call": "get_connection_count",
+      "description": "goto https://www.linkedin.com/mynetwork/invite-connect/connections/",
+      "kind": "boundary.stabilize",
+      "result": null
+    },
+    {
+      "call": "get_connection_count",
+      "extra": {
+        "target_url": "https://www.linkedin.com/mynetwork/invite-connect/connections/",
+        "wait_until": "domcontentloaded"
+      },
+      "kind": "boundary.trace",
+      "label": "extractor-after-goto"
+    },
+    {
+      "call": "get_connection_count",
+      "kind": "boundary.auth_quick",
+      "result": null
+    },
+    {
+      "call": "get_connection_count",
+      "callback_id": "callback-1",
+      "event": "framenavigated",
+      "kind": "listener.remove"
+    },
+    {
+      "call": "get_connection_count",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "arg": null,
+      "call": "get_connection_count",
+      "kind": "wait_for_function",
+      "operation": "connection_count_ready",
+      "program_digest": "010aaf92aff0",
+      "timeout_ms": 10000
+    },
+    {
+      "call": "get_connection_count",
+      "kind": "boundary.rate_limit"
+    },
+    {
+      "call": "get_connection_count",
+      "kind": "evaluate",
+      "operation": "connection_count_header",
+      "program_digest": "8fafcf7d6d4b"
+    }
+  ],
+  "result": {
+    "connections": 1234,
+    "raw": "1,234 connections",
+    "source_url": "https://www.linkedin.com/mynetwork/invite-connect/connections/"
+  },
+  "scenario": "get_connection_count__baseline",
+  "schema_version": 1
+}

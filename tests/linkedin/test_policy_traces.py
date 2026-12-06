@@ -159,7 +159,7 @@ async def test_tool_schema_trace_keeps_people_boundary_coercion_and_inventory():
         "tool_schemas"
     ]
 
-    assert len(schemas) == 30
+    assert len(schemas) == 31
     # The per-call page ceiling is part of the published schema, so a client
     # cannot ask one call for more pages than the guard is built around.
     for tool in ("search_people", "search_companies"):

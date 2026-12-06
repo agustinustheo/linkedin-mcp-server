@@ -286,6 +286,31 @@
     "_meta": {
       "fastmcp": {
         "tags": [
+          "person"
+        ]
+      }
+    },
+    "annotations": {
+      "openWorldHint": true,
+      "readOnlyHint": true
+    },
+    "description": "Get the authenticated user's exact number of 1st-degree connections.\n\nLoads the connections list once and reads its header (\"1,234\nConnections\"); it never clicks or scrolls. Use it instead of\nget_my_profile when the exact total matters, because the profile\nshows \"500+\" past five hundred.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "get_connection_count",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "title": "Get Connection Count"
+  },
+  {
+    "_meta": {
+      "fastmcp": {
+        "tags": [
           "messaging"
         ]
       }

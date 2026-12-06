@@ -20,6 +20,7 @@ a page-owning collaborator.
 | `company` | `CompanyReader` | `browser-free` |
 | `connection` | `ActionSignals`, `ConnectionState`, `detect_connection_state()`, `offers_connect()` | `browser-free` |
 | `connection_actions` | `ACTION_SIGNALS_JS`, `CLICK_INCOMING_ACCEPT_JS`, `CONNECT_TARGET_ATTR`, `ConnectionActions`, `INVITATION_PENDING_JS`, `MARK_TOP_CARD_CONNECT_JS`, `MORE_EXPANDED_JS`, `MORE_MENU_SCAN_JS`, `OPEN_MORE_BUTTON_JS`, `ReadMainProfile`, `SENT_INVITATIONS_URL` | `page-owning` |
+| `connection_count` | `CONNECTIONS_URL`, `ConnectionCount`, `ConnectionCountReader`, `parse_count()`, `pick_header()` | `page-owning` |
 | `content` | `PageContentReader` | `page-owning` |
 | `contracts` | `ExtractedSection`, `FilterValidationError`, `RATE_LIMITED_SECTION_TEXT`, `SEND_INTERRUPTED_WARNING`, `before_the_reply_deadline()`, `list_incomplete_section_error()`, `message_action_result()`, `normalize_message_text()`, `rate_limited_section_error()`, `refuse_an_invalid_message()`, `refuse_an_invalid_reply()`, `reply_action_result()` | `browser-free` |
 | `conversations` | `ConversationReader`, `THREAD_MENU_ITEMS_JS`, `THREAD_MENU_SURVEY_JS`, `THREAD_OPTIONS_JS`, `is_conversations_payload_response()`, `strip_select_conversation_prefix()`, `thread_categories()` | `page-owning` |
@@ -52,10 +53,11 @@ a page-owning collaborator.
 - `company` -> `capture`, `contracts`, `fields`, `identifiers`, `link_metadata`, `search_pages`, `search_urls`, `session`
 - `connection` -> _(none)_
 - `connection_actions` -> `connection`, `identifiers`, `navigation`, `session`
+- `connection_count` -> `navigation`, `session`
 - `content` -> `session`, `text`
 - `contracts` -> `identifiers`, `link_metadata`
 - `conversations` -> `content`, `identifiers`, `link_metadata`, `navigation`, `profile_page`, `session`, `text`
-- `extractor` -> `capture`, `company`, `connection_actions`, `content`, `contracts`, `conversations`, `feed`, `invitation_withdraw`, `invitations`, `job_pages`, `job_policy`, `jobs`, `message_archive`, `message_sender`, `navigation`, `person`, `posts`, `profile_page`, `session`, `text`
+- `extractor` -> `capture`, `company`, `connection_actions`, `connection_count`, `content`, `contracts`, `conversations`, `feed`, `invitation_withdraw`, `invitations`, `job_pages`, `job_policy`, `jobs`, `message_archive`, `message_sender`, `navigation`, `person`, `posts`, `profile_page`, `session`, `text`
 - `feed` -> `content`, `contracts`, `feed_payload`, `navigation`, `session`, `text`
 - `feed_payload` -> `link_metadata`
 - `fields` -> `capture`
@@ -86,6 +88,7 @@ a page-owning collaborator.
 - `extract_feed`
 - `extract_page`
 - `get_company_employees`
+- `get_connection_count`
 - `get_conversation`
 - `get_easy_apply_form`
 - `get_inbox`
@@ -114,6 +117,7 @@ a page-owning collaborator.
 - `_capture`
 - `_company`
 - `_connection`
+- `_connection_count`
 - `_content`
 - `_conversations`
 - `_feed`

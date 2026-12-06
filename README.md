@@ -85,6 +85,7 @@ Use code <strong>FOUNDING20</strong> for 20% off your first year. <a href="https
 |------|-------------|
 | `get_person_profile` | Read profile sections: experience, education, skills, projects, volunteering, posts. |
 | `get_my_profile` | Read your own profile, with the same section selection as other profiles. |
+| `get_connection_count` | Read your exact connection count, where the profile only shows 500+. |
 | `connect_with_person` | Send a connection request with an optional note, or accept an incoming one. |
 | `get_sidebar_profiles` | Find recommended profile links, including people you may know. |
 | `get_received_invitations` | List pending invitations you received, page by page. Never accepts or ignores. |

@@ -44,7 +44,8 @@ instances, clear profiles, or replace the user's browser session.
 ## Tool selection
 
 - Profiles: `get_my_profile`, `get_person_profile`, `search_people`, and
-  `get_sidebar_profiles`.
+  `get_sidebar_profiles`. `get_connection_count` gives the exact connection
+  total that the profile caps at 500+.
 - Companies: `get_company_profile`, `get_company_posts`, `search_companies`,
   and `get_company_employees`.
 - Jobs: `search_jobs`, `get_saved_jobs`, `get_job_details`,
