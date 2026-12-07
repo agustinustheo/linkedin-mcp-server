@@ -350,8 +350,17 @@ async def test_a_handle_on_a_portal_is_refused_while_the_driver_says_linkedin(
     mock_page.locator = MagicMock(return_value=element)
     mock_page.url = LINKEDIN_URL
 
-    with pytest.raises(OffLinkedInLandingError, match="https://portal.invalid"):
-        await _connections(mock_page)._click_dialog_primary_button()
+    actions = _connections(mock_page)
+    # The dialog scan chose a Send button; clicking it is what must refuse.
+    with (
+        patch.object(
+            actions,
+            "_scan_invite_dialog",
+            AsyncMock(return_value={"found": True, "primary": True}),
+        ),
+        pytest.raises(OffLinkedInLandingError, match="https://portal.invalid"),
+    ):
+        await actions._click_dialog_primary_button()
 
     element.click.assert_not_awaited()
 

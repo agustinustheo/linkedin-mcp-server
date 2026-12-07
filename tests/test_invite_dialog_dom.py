@@ -228,3 +228,110 @@ async def test_escape_reaches_the_dialog_that_has_focus(dom_page):
 
     assert message is not None and "custom notes" in message
     assert await dom_page.locator('[role="dialog"]').count() == 0
+
+
+# Variants of the invite dialog's structure. Labels are irrelevant to the
+# scan; the cases differ only in where the buttons sit and when they mount.
+
+#: The dismiss control last in the markup but drawn in the header, the way
+#: a positioned close button often is. Its click records "dismissed".
+DISMISS_LAST_IN_MARKUP = """
+  <div role="dialog" id="invite" style="position:relative;padding:40px 16px 16px">
+    <h2>Add a note to your invitation?</h2>
+    <p>Personalize your invitation.</p>
+    <div class="footer">
+      <button onclick="document.body.dataset.invite = 'note'">Add a note</button>
+      <button onclick="document.body.dataset.invite = 'sent';
+        document.getElementById('invite').remove()">Send without a note</button>
+    </div>
+    <button aria-label="x" style="position:absolute;top:4px;right:4px"
+      onclick="document.body.dataset.invite = 'dismissed';
+        document.getElementById('invite').remove()"><svg width="16" height="16"></svg></button>
+  </div>
+"""
+
+#: A native <dialog open> without a role: its buttons must still be found.
+NATIVE_DIALOG = """
+  <dialog open id="invite">
+    <h2>Add a note to your invitation?</h2>
+    <p>Personalize your invitation.</p>
+    <button onclick="document.body.dataset.invite = 'note'">Add a note</button>
+    <button onclick="document.body.dataset.invite = 'sent';
+      document.getElementById('invite').remove()">Send without a note</button>
+  </dialog>
+"""
+
+#: Send disabled until a field LinkedIn asks for (an email) is filled.
+DISABLED_SEND = """
+  <div role="dialog" id="invite">
+    <h2>How do you know Test User?</h2>
+    <input type="email">
+    <div>
+      <button onclick="document.body.dataset.invite = 'back'">Back</button>
+      <button disabled onclick="document.body.dataset.invite = 'sent'">Send</button>
+    </div>
+  </div>
+"""
+
+#: The dialog shell first, its footer half a second later.
+LATE_FOOTER = """
+  <div role="dialog" id="invite" style="position:relative;padding:40px 16px 16px">
+    <button aria-label="x" style="position:absolute;top:4px;right:4px"
+      onclick="document.body.dataset.invite = 'dismissed';
+        document.getElementById('invite').remove()"><svg width="16" height="16"></svg></button>
+    <h2>Add a note to your invitation?</h2>
+    <p>Personalize your invitation.</p>
+  </div>
+  <script>
+    setTimeout(() => {
+      const footer = document.createElement('div');
+      footer.innerHTML = `
+        <button onclick="document.body.dataset.invite = 'note'">Add a note</button>
+        <button onclick="document.body.dataset.invite = 'sent';
+          document.getElementById('invite').remove()">Send without a note</button>`;
+      document.getElementById('invite').appendChild(footer);
+    }, 500);
+  </script>
+"""
+
+
+@pytest.mark.parametrize(
+    "body",
+    [DISMISS_LAST_IN_MARKUP, NATIVE_DIALOG, LATE_FOOTER],
+    ids=["dismiss-last-in-markup", "native-dialog", "late-footer"],
+)
+async def test_send_is_the_footers_last_button(dom_page, body):
+    await dom_page.set_content(f"<!DOCTYPE html><html><body>{body}</body></html>")
+
+    submitted, note_sent, note_limit = await _actions(dom_page)._submit_invite_dialog(
+        None
+    )
+
+    assert await dom_page.evaluate("document.body.dataset.invite") == "sent"
+    assert (submitted, note_sent, note_limit) == (True, False, None)
+
+
+async def test_a_disabled_send_is_not_clicked(dom_page):
+    await dom_page.set_content(
+        f"<!DOCTYPE html><html><body>{DISABLED_SEND}</body></html>"
+    )
+
+    submitted, _, _ = await _actions(dom_page)._submit_invite_dialog(None)
+
+    assert submitted is False
+    assert await dom_page.evaluate("document.body.dataset.invite") is None
+
+
+async def test_the_scan_describes_the_dialog_without_clicking(dom_page):
+    await dom_page.set_content(
+        f"<!DOCTYPE html><html><body>{DISMISS_LAST_IN_MARKUP}{CHAT_OVERLAY}"
+        "</body></html>"
+    )
+
+    scan = await _actions(dom_page)._scan_invite_dialog(mark=False)
+
+    assert scan["found"] is True
+    assert (scan["buttons"], scan["footer"]) == (3, 2)
+    assert scan["primary"] is True and scan["primary_disabled"] is False
+    assert scan["secondary"] is True
+    assert await dom_page.evaluate("document.body.dataset.invite") is None

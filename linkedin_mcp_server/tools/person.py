@@ -300,21 +300,29 @@ def register_person_tools(
             note: Optional note to include with the invitation
             dry_run: When true, read the profile, open its More menu and find
                 the Connect control, but click nothing that sends or accepts
-                (status dry_run when Connect is reachable). The result carries
+                (status dry_run when Connect is reachable). When Connect is
+                reachable it also opens the invite dialog through LinkedIn's
+                custom-invite link, which sends nothing, reports what it found
+                as detection.invite_dialog and closes it. The result carries
                 dry_run: true and a detection report. Default false.
 
         Returns:
-            Dict with url, status, message, and note_sent.
+            Dict with url, status, message, and note_sent, plus
+            state_after_send once Send was clicked.
             Statuses: pending, already_connected, connect_unavailable,
-            unavailable, send_failed, custom_note_limit_reached, connected,
-            accepted, or dry_run.
+            unavailable, send_failed, unconfirmed, custom_note_limit_reached,
+            connected, accepted, or dry_run.
 
-            ``connected`` means this call submitted the invitation and the
-            re-read profile no longer exposes Connect; it does not mean a
-            1st-degree connection. The ``message`` names the state read after
-            the send, normally pending. ``pending`` means an invitation was
-            already outstanding before the call, and ``accepted`` means an
-            incoming invitation was accepted.
+            ``connected`` means this call sent the invitation and LinkedIn
+            shows it pending afterwards, on the profile or in the
+            sent-invitations list; it does not mean a 1st-degree connection.
+            ``unconfirmed`` means Send was clicked but LinkedIn does not show
+            the invitation as pending; ``state_after_send`` names the state
+            read instead. ``send_failed`` is the same where the profile still
+            offers Connect. Neither is a confirmed send, and neither proves no
+            invitation went out. ``pending`` means an invitation was already
+            outstanding before the call, and ``accepted`` means an incoming
+            invitation was accepted.
 
             When status is ``custom_note_limit_reached`` LinkedIn rejected
             personalized invite notes because the free note quota for the

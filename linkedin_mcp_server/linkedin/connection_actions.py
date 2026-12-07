@@ -20,11 +20,13 @@ invitation is only ever submitted from a dialog opened by a Connect control
 LinkedIn exposed for this profile — the top card's (legacy invite anchor or
 ``componentkey``-keyed control, sent through the custom-invite deeplink, with a
 real click on that control as the fallback when the deeplink's dialog does not
-submit) or the More menu's Connect item, found by ``MORE_MENU_SCAN_JS``. A
+submit) or the More menu's Connect item, found by ``MORE_MENU_SCAN_JS`` and
+sent the same way, deeplink first. A
 Pending item anywhere, or an ambiguous menu, never opens it. The only other
 thing that may open the deeplink is the note-quota probe, which never clicks a
 primary button. Before any second attempt the profile is re-read, so an
-attempt that landed after all is never repeated.
+attempt that landed after all is never repeated. A Send counts as sent only
+once LinkedIn shows the invitation pending.
 """
 
 from __future__ import annotations
@@ -65,6 +67,94 @@ _DIALOG_PREMIUM_LINK_SELECTOR = (
     'dialog[open] a[href*="/premium/"], [role="dialog"] a[href*="/premium/"]'
 )
 _DIALOG_TEXTAREA_SELECTOR = '[role="dialog"] textarea, dialog textarea'
+# One selector, not a list: ``>> visible=true`` then applies to every match,
+# so a hidden dialog earlier in the document cannot answer for the open one.
+_VISIBLE_DIALOG_SELECTOR = (
+    f':is(dialog[open], [role="dialog"]){_NOT_MESSAGING} >> visible=true'
+)
+
+# Marks the invite-dialog scan sets on the dialog it judged and on the buttons
+# it chose, so the click that follows is a real pointer click on exactly that
+# element, and the close wait watches exactly that dialog.
+INVITE_DIALOG_ATTR = "data-mcp-invite-dialog"
+INVITE_PRIMARY_ATTR = "data-mcp-invite-primary"
+INVITE_SECONDARY_ATTR = "data-mcp-invite-secondary"
+_INVITE_DIALOG_MARK_SELECTOR = f"[{INVITE_DIALOG_ATTR}]"
+
+# The invite dialog renders in steps: its shell (with the dismiss control)
+# can be visible before its footer is. A click in that window used to land on
+# whatever button came last, which is how a dismiss passed for a Send.
+_DIALOG_SETTLE_TIMEOUT_S = 4.0
+_DIALOG_SETTLE_INTERVAL_S = 0.3
+_DIALOG_OPEN_TIMEOUT_MS = 8000
+_DIALOG_CLOSE_TIMEOUT_MS = 8000
+# Pause before the one re-read that may still catch a Pending LinkedIn has
+# recorded but not yet rendered.
+_VERIFY_SETTLE_S = 3.0
+
+# Describe the open invite dialog and choose its Send and "Add a note"
+# buttons, from structure alone: no label is read. The dialog judged is the
+# innermost visible dialog (messaging overlays excluded), the last one
+# mounted. Its footer is the row of visible buttons lowest in the lower half
+# of the dialog, so the dismiss control in the header never qualifies,
+# whatever its place in the markup. Send is the last footer button in
+# document order and "Add a note" the one before it; document order rather
+# than screen position, because a right-to-left page mirrors the row but not
+# the markup. A dialog whose lower half holds no button has no footer yet.
+INVITE_DIALOG_SCAN_JS = r"""
+((opts) => {
+  const { dialogAttr, primaryAttr, secondaryAttr, mark } = opts;
+  for (const attr of [dialogAttr, primaryAttr, secondaryAttr]) {
+    document.querySelectorAll(`[${attr}]`).forEach((n) => n.removeAttribute(attr));
+  }
+  const visible = (el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return false;
+    const s = getComputedStyle(el);
+    return s.visibility !== 'hidden' && s.display !== 'none';
+  };
+  const dialogs = [...document.querySelectorAll('dialog[open], [role="dialog"]')]
+    .filter((d) => !d.querySelector('[contenteditable="true"]') && visible(d));
+  const innermost = dialogs.filter((d) => !dialogs.some((o) => o !== d && d.contains(o)));
+  const dialog = innermost[innermost.length - 1];
+  if (!dialog) return { found: false, dialogs: 0 };
+  const box = dialog.getBoundingClientRect();
+  const candidates = [...dialog.querySelectorAll('button, [role="button"]')].filter(visible);
+  const buttons = candidates.filter((b) => !candidates.some((o) => o !== b && o.contains(b)));
+  const middle = (el) => {
+    const r = el.getBoundingClientRect();
+    return (r.top + r.bottom) / 2;
+  };
+  const lower = buttons.filter((b) => middle(b) > box.top + box.height / 2);
+  let footer = [];
+  if (lower.length) {
+    const lowest = lower.reduce((a, b) => (middle(b) > middle(a) ? b : a));
+    const tolerance = Math.max(8, lowest.getBoundingClientRect().height / 2);
+    footer = lower.filter((b) => Math.abs(middle(b) - middle(lowest)) <= tolerance);
+  }
+  const primary = footer.length ? footer[footer.length - 1] : null;
+  const secondary = footer.length >= 2 ? footer[footer.length - 2] : null;
+  const disabled = (b) => !!b && (b.disabled || b.getAttribute('aria-disabled') === 'true');
+  const shown = (sel) => [...dialog.querySelectorAll(sel)].some(visible);
+  if (mark) {
+    dialog.setAttribute(dialogAttr, '');
+    if (primary) primary.setAttribute(primaryAttr, '');
+    if (secondary) secondary.setAttribute(secondaryAttr, '');
+  }
+  return {
+    found: true,
+    dialogs: innermost.length,
+    buttons: buttons.length,
+    footer: footer.length,
+    primary: !!primary,
+    primary_disabled: disabled(primary),
+    secondary: !!secondary,
+    textarea: shown('textarea'),
+    email_input: shown('input[type="email"]'),
+    premium_link: !!dialog.querySelector('a[href*="/premium/"]'),
+  };
+})
+"""
 
 # Shared JS function that walks up from any /messaging/compose/ anchor
 # inside <main> to find the smallest ancestor that satisfies the
@@ -603,6 +693,7 @@ def _connection_result(
     *,
     note_sent: bool = False,
     profile: str = "",
+    state_after_send: str | None = None,
 ) -> dict[str, Any]:
     """Build a structured response for a profile connection attempt."""
     result: dict[str, Any] = {
@@ -611,6 +702,8 @@ def _connection_result(
         "message": message,
         "note_sent": note_sent,
     }
+    if state_after_send is not None:
+        result["state_after_send"] = state_after_send
     if profile:
         result["profile"] = profile
     return result
@@ -655,39 +748,134 @@ class ConnectionActions:
         self._read_main_profile = read_main_profile
 
     async def _dialog_is_open(self, *, timeout: int = 1000) -> bool:
-        """Return whether a dialog is currently open (structural check)."""
-        locator = self._session.page.locator(_DIALOG_SELECTOR)
+        """Wait up to ``timeout`` ms for a visible invite-capable dialog.
+
+        Waits for one to appear rather than answering from the moment of the
+        call: a dialog a click is still mounting used to read as no dialog.
+        """
+        locator = self._session.page.locator(_VISIBLE_DIALOG_SELECTOR)
         try:
-            if await locator.count() == 0:
-                return False
             await locator.first.wait_for(state="visible", timeout=timeout)
             return True
         except Exception:
             return False
 
-    async def _click_dialog_primary_button(self, *, timeout: int = 5000) -> bool:
-        """Click the last (primary/Send) button in the open dialog.
+    async def _scan_invite_dialog(self, *, mark: bool) -> dict[str, Any]:
+        """Describe the open invite dialog (see ``INVITE_DIALOG_SCAN_JS``).
 
-        LinkedIn consistently places the primary action as the last button.
-        Returns False (rather than raising) when the click is intercepted or
-        times out, so callers can fall back to a keyboard submit.
+        With ``mark`` the dialog and its chosen buttons are tagged for the
+        click and the close wait that follow. Never clicks anything.
         """
-        buttons = self._session.page.locator(
-            f"{_DIALOG_SELECTOR} button, {_DIALOG_SELECTOR} [role='button']"
-        )
-        count = await buttons.count()
-        if count == 0:
-            return False
         try:
+            data = await self._session.run_on_linkedin(
+                INVITE_DIALOG_SCAN_JS,
+                {
+                    "dialogAttr": INVITE_DIALOG_ATTR,
+                    "primaryAttr": INVITE_PRIMARY_ATTR,
+                    "secondaryAttr": INVITE_SECONDARY_ATTR,
+                    "mark": mark,
+                },
+            )
+        except OffLinkedInLandingError:
+            raise
+        except Exception:
+            logger.debug("Invite dialog scan failed", exc_info=True)
+            data = None
+        if not isinstance(data, dict) or "found" not in data:
+            return {"found": False}
+        return data
+
+    async def _settle_invite_dialog(self) -> dict[str, Any]:
+        """Wait until the open dialog shows a footer that holds still.
+
+        Returns the last scan. Settled means a Send candidate exists and two
+        scans in a row agree on the buttons; a dialog that never settles is
+        returned as last seen and the click decides from a fresh scan.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _DIALOG_SETTLE_TIMEOUT_S
+        previous: dict[str, Any] | None = None
+        while True:
+            scan = await self._scan_invite_dialog(mark=False)
+            if scan.get("found") and scan.get("primary") and scan == previous:
+                return scan
+            previous = scan
+            if loop.time() >= deadline:
+                return scan
+            await asyncio.sleep(_DIALOG_SETTLE_INTERVAL_S)
+
+    async def _click_marked(self, attr: str, *, timeout: int = 5000) -> bool:
+        """Real click on the element a dialog scan tagged with ``attr``."""
+        selector = f"[{attr}]"
+        try:
+            if await self._session.page.locator(selector).count() == 0:
+                return False
             async with linkedin_element(
-                buttons.nth(count - 1), timeout=timeout
+                self._session.page.locator(selector).first, timeout=timeout
             ) as button:
                 await button.click(timeout=timeout)
             return True
         except OffLinkedInLandingError:
             raise
         except Exception:
-            logger.debug("Primary dialog button click failed", exc_info=True)
+            logger.debug("Invite dialog click on %s failed", attr, exc_info=True)
+            return False
+
+    async def _click_dialog_secondary_button(self) -> bool:
+        """Click the footer button before Send ("Add a note"), structurally."""
+        scan = await self._scan_invite_dialog(mark=True)
+        if not scan.get("secondary"):
+            return False
+        return await self._click_marked(INVITE_SECONDARY_ATTR)
+
+    async def _click_dialog_primary_button(self, *, timeout: int = 5000) -> bool:
+        """Click the open invite dialog's Send button.
+
+        Send is the last button of the dialog's footer row (see
+        ``INVITE_DIALOG_SCAN_JS``), never simply the last button in the
+        markup: that one can be the dismiss control. A disabled Send is not
+        clicked. Falls back to Enter on the same button when the click is
+        intercepted. Returns whether Send was clicked or pressed.
+        """
+        scan = await self._scan_invite_dialog(mark=True)
+        logger.info("Invite dialog before Send: %s", scan)
+        if not scan.get("primary") or scan.get("primary_disabled"):
+            return False
+        if await self._click_marked(INVITE_PRIMARY_ATTR, timeout=timeout):
+            return True
+        selector = f"[{INVITE_PRIMARY_ATTR}]"
+        try:
+            if await self._session.page.locator(selector).count() == 0:
+                return False
+            # Through the handle, so Enter lands on this button in this
+            # document rather than on whatever holds focus.
+            async with linkedin_element(
+                self._session.page.locator(selector).first
+            ) as button:
+                await button.press("Enter")
+            return True
+        except OffLinkedInLandingError:
+            raise
+        except Exception:
+            logger.debug("Keyboard submit fallback failed", exc_info=True)
+            return False
+
+    async def _wait_invite_dialog_closed(self) -> bool:
+        """Whether the dialog Send was clicked in closed in time."""
+        try:
+            await self._session.page.wait_for_selector(
+                _INVITE_DIALOG_MARK_SELECTOR,
+                state="hidden",
+                timeout=_DIALOG_CLOSE_TIMEOUT_MS,
+            )
+            return True
+        except PlaywrightTimeoutError:
+            logger.info("Invite dialog did not close after Send")
+            return False
+        except OffLinkedInLandingError:
+            raise
+        except Exception:
+            logger.debug("Invite dialog close wait failed", exc_info=True)
             return False
 
     async def _fill_dialog_textarea(self, value: str, *, timeout: int = 5000) -> bool:
@@ -942,6 +1130,8 @@ class ConnectionActions:
         """Submit the invite dialog opened by the custom-invite deeplink.
 
         Returns ``(submitted, note_sent, note_limit_message)``.
+        ``submitted`` means Send was clicked, not that LinkedIn recorded
+        the invitation; only the verification re-read says that.
 
         ``note_sent`` reports *delivery*, not textarea fill — it stays
         False on any failure path, including the Premium upsell that
@@ -950,12 +1140,13 @@ class ConnectionActions:
         the upsell was detected; in that case ``submitted`` is False, the
         dialog is dismissed, and callers should surface that text directly.
 
-        All interaction uses structural selectors and positional indexing
-        — no localized text matching. Owns dialog cleanup: the dialog is
+        All interaction uses structural selectors and the footer geometry
+        of ``INVITE_DIALOG_SCAN_JS`` — no localized text matching. Owns dialog cleanup: the dialog is
         dismissed on every failure path, callers must not dismiss again.
         """
-        if not await self._dialog_is_open(timeout=5000):
+        if not await self._dialog_is_open(timeout=_DIALOG_OPEN_TIMEOUT_MS):
             return False, False, None
+        await self._settle_invite_dialog()
 
         note_filled = False
         if note:
@@ -965,25 +1156,19 @@ class ConnectionActions:
             if textarea_count == 0:
                 # Reveal the note textarea via the secondary action.
                 # Two layouts are now in the wild and both place "Add a
-                # note" at index ``btn_count - 2``:
-                #   * Legacy invite dialog (3 buttons): dismiss, secondary
-                #     "Add a note", primary "Send" -> nth(1) is secondary.
-                #   * "Add a note to your invitation?" gating dialog (2
-                #     buttons, rolled out 2026-05): "Add a note",
-                #     "Send without a note" -> nth(0) is the only path
-                #     that mounts the textarea. See issue #455.
-                # If LinkedIn ever serves a 2-button dismiss/primary
-                # no-note layout, the click below misroutes to dismiss;
-                # the textarea-presence recheck via _fill_dialog_textarea
-                # then fails and the caller returns connect_unavailable
-                # without sending — the same outcome as today.
-                buttons = self._session.page.locator(
-                    f"{_DIALOG_SELECTOR} button, {_DIALOG_SELECTOR} [role='button']"
-                )
-                btn_count = await buttons.count()
-                if btn_count >= 2:
-                    async with linkedin_element(buttons.nth(btn_count - 2)) as add_note:
-                        await add_note.click()
+                # note" just before Send in the footer row:
+                #   * Legacy invite dialog: dismiss (header), secondary
+                #     "Add a note", primary "Send".
+                #   * "Add a note to your invitation?" gating dialog
+                #     (rolled out 2026-05): "Add a note", "Send without a
+                #     note" -> the only path that mounts the textarea.
+                #     See issue #455.
+                # The dismiss control sits in the header, outside that row.
+                # If LinkedIn ever serves a one-button footer, there is no
+                # secondary to click; the textarea-presence recheck via
+                # _fill_dialog_textarea then fails and the caller returns
+                # connect_unavailable without sending.
+                if await self._click_dialog_secondary_button():
                     textarea_appeared = True
                     try:
                         await self._session.page.wait_for_selector(
@@ -1044,51 +1229,23 @@ class ConnectionActions:
 
         sent = await self._click_dialog_primary_button()
         if not sent:
-            # Fallback: focus the primary button positionally so a subsequent
-            # Enter targets it instead of a focused textarea (where Enter
-            # would just insert a newline).
-            buttons = self._session.page.locator(
-                f"{_DIALOG_SELECTOR} button, {_DIALOG_SELECTOR} [role='button']"
-            )
-            btn_count = await buttons.count()
-            if btn_count > 0:
-                try:
-                    # Through the handle, so Enter lands on this button in
-                    # this document rather than on whatever holds focus.
-                    async with linkedin_element(buttons.nth(btn_count - 1)) as button:
-                        await button.press("Enter")
-                    sent = not await self._dialog_is_open(timeout=2000)
-                except OffLinkedInLandingError:
-                    raise
-                except Exception:
-                    logger.debug("Keyboard submit fallback failed", exc_info=True)
-            if not sent:
-                # The Send click can also fail because LinkedIn swapped the
-                # invite dialog for the Premium upsell at submit time — the
-                # original primary button is then detached or pointer-event
-                # covered, so the click raises or times out. Check for the
-                # upsell here so we surface the raw note-limit message
-                # instead of dismissing silently and returning
-                # connect_unavailable.
-                if note:
-                    note_limit_message = await self._get_premium_upsell_message()
-                    if note_limit_message is not None:
-                        logger.info(
-                            "Premium upsell modal intercepted invite submit click"
-                        )
-                        await self._dismiss_dialog()
-                        return False, False, note_limit_message
-                await self._dismiss_dialog()
-                return False, False, None
+            # The Send click can also fail because LinkedIn swapped the
+            # invite dialog for the Premium upsell at submit time — the
+            # original primary button is then detached or pointer-event
+            # covered, so the click raises or times out. Check for the
+            # upsell here so we surface the raw note-limit message
+            # instead of dismissing silently and returning
+            # connect_unavailable.
+            if note:
+                note_limit_message = await self._get_premium_upsell_message()
+                if note_limit_message is not None:
+                    logger.info("Premium upsell modal intercepted invite submit click")
+                    await self._dismiss_dialog()
+                    return False, False, note_limit_message
+            await self._dismiss_dialog()
+            return False, False, None
 
-        dialog_closed = True
-        try:
-            await self._session.page.wait_for_selector(
-                _DIALOG_SELECTOR, state="hidden", timeout=5000
-            )
-        except PlaywrightTimeoutError:
-            logger.debug("Invite dialog did not close after submit")
-            dialog_closed = False
+        dialog_closed = await self._wait_invite_dialog_closed()
 
         # LinkedIn may swap the invite dialog for a Premium upsell when the
         # free note quota is exhausted, instead of closing it after Send —
@@ -1303,50 +1460,122 @@ class ConnectionActions:
             vanity
         )
 
+    async def _probe_invite_dialog(self, invite_url: str) -> dict[str, Any]:
+        """Open the custom-invite deeplink, describe its dialog, dismiss it.
+
+        The dry run's look at the dialog a send would use. Opening the
+        deeplink sends nothing (the note-quota probe relies on the same),
+        and nothing in the dialog is clicked: Escape closes it.
+        """
+        await self._navigator._navigate_to_page(invite_url)
+        if not await self._dialog_is_open(timeout=_DIALOG_OPEN_TIMEOUT_MS):
+            return {"opened": False}
+        scan = await self._settle_invite_dialog()
+        await self._dismiss_dialog()
+        report = {
+            key: scan.get(key)
+            for key in (
+                "buttons",
+                "footer",
+                "primary",
+                "primary_disabled",
+                "secondary",
+                "textarea",
+                "email_input",
+                "premium_link",
+            )
+        }
+        report["opened"] = bool(scan.get("found"))
+        report["send_ready"] = bool(
+            scan.get("found")
+            and scan.get("primary")
+            and not scan.get("primary_disabled")
+        )
+        return report
+
+    @staticmethod
+    def _dialog_phrase(report: dict[str, Any]) -> str:
+        if report.get("send_ready"):
+            return "the invite dialog opened with a usable Send button"
+        if report.get("opened"):
+            return "the invite dialog opened but shows no usable Send button"
+        return "the invite dialog did not open"
+
     async def _verify_sent(
         self, username: str, url: str, page_text: str, note_sent: bool
     ) -> dict[str, Any]:
-        """Verify a submitted invitation landed (Pending, or already accepted)."""
+        """Report a clicked Send as sent only once LinkedIn shows it pending.
+
+        The profile is re-read, and once more after a pause when the first
+        read is not Pending, since LinkedIn can record an invitation before
+        it renders the control. A profile whose Pending sits out of sight
+        (in the More menu, or behind a Follow-primary top card) is settled
+        by the sent-invitations list. Anything short of pending is not
+        ``connected``: ``send_failed`` while the profile still offers
+        Connect, ``unconfirmed`` otherwise, both naming the state observed.
+        An invitation accepted within seconds is not a case worth a guess.
+        """
         verified = await self._read_main_profile(username)
         verified_signals = await self._read_action_signals(username)
-        if connection.offers_connect(verified_signals):
-            # The same settle retry as the accept path: an immediate re-read
-            # can still render Connect for an invitation LinkedIn already
-            # recorded (observed live 2026-09-26: send_failed, then Pending).
-            # Only a pending or already accepted invitation is evidence it
-            # landed.
-            await asyncio.sleep(3.0)
+        verified_state = connection.detect_connection_state(verified_signals)
+        if verified_state != "pending":
+            await asyncio.sleep(_VERIFY_SETTLE_S)
             retry = await self._read_main_profile(username)
             retry_signals = await self._read_action_signals(username)
-            if connection.detect_connection_state(retry_signals) in (
-                "pending",
-                "already_connected",
+            retry_state = connection.detect_connection_state(retry_signals)
+            if retry_state == "pending" or retry.get("sections", {}).get(
+                "main_profile"
             ):
-                verified, verified_signals = retry, retry_signals
+                verified, verified_signals, verified_state = (
+                    retry,
+                    retry_signals,
+                    retry_state,
+                )
         verified_text = verified.get("sections", {}).get("main_profile", "")
-        verified_state = connection.detect_connection_state(verified_signals)
-        if (
-            verified_state == "already_connected"
-            and not connection.offers_connect(verified_signals)
-            and await self._invitation_is_pending(username)
+        if verified_state != "pending" and await self._pending_elsewhere(
+            username, self._profile_vanity(username)
         ):
+            logger.info(
+                "Invitation to %s is on the sent list although the profile reads %s",
+                username,
+                verified_state,
+            )
             verified_state = "pending"
 
-        if connection.offers_connect(verified_signals):
+        if verified_state == "pending":
+            return _connection_result(
+                url,
+                "connected",
+                "Connection request sent. State after send: pending.",
+                note_sent=note_sent,
+                profile=verified_text or page_text,
+                state_after_send="pending",
+            )
+        logger.warning(
+            "Send clicked for %s but LinkedIn shows no pending invitation "
+            "(state after send: %s)",
+            username,
+            verified_state,
+        )
+        if verified_state == "connectable":
             return _connection_result(
                 url,
                 "send_failed",
-                "Submitted the invite dialog but the profile still exposes Connect.",
+                "Submitted the invite dialog but the profile still exposes "
+                "Connect and the sent list does not hold the invitation. "
+                "State after send: connectable.",
                 note_sent=note_sent,
                 profile=verified_text or page_text,
+                state_after_send=verified_state,
             )
-
         return _connection_result(
             url,
-            "connected",
-            f"Connection request sent. State after send: {verified_state}.",
+            "unconfirmed",
+            "Send was clicked but LinkedIn does not show the invitation as "
+            f"pending. State after send: {verified_state}.",
             note_sent=note_sent,
             profile=verified_text or page_text,
+            state_after_send=verified_state,
         )
 
     async def connect_with_person(
@@ -1380,12 +1609,18 @@ class ConnectionActions:
         3. Otherwise ``pending`` (sent-invitations list), ``already_connected``
            or ``connect_unavailable``.
 
-        Every send is verified by re-reading the profile for Pending.
+        Every send is verified by re-reading the profile for Pending (and the
+        sent-invitations list when the profile does not show it); a Send that
+        LinkedIn does not show as pending is ``unconfirmed`` or
+        ``send_failed``, never ``connected``.
 
         With ``dry_run`` the same detection runs, the More menu is opened and
-        scanned, and the call stops before any Connect, Accept or Send click,
-        returning ``status: "dry_run"`` (Connect reachable) or the state it
-        read, with ``dry_run: true`` and a ``detection`` report.
+        scanned, and the call stops before any Connect, Accept or Send click.
+        When Connect is reachable it opens the custom-invite deeplink, which
+        sends nothing, describes the dialog (``detection.invite_dialog``) and
+        closes it with Escape. It returns ``status: "dry_run"`` (Connect
+        reachable) or the state it read, with ``dry_run: true`` and a
+        ``detection`` report.
         """
         username = normalize_person_identifier(username)
         url = person_profile_url(username, "/")
@@ -1444,10 +1679,13 @@ class ConnectionActions:
         if connection.offers_connect(signals):
             detection["connect_via"] = "top_card"
             if dry_run:
+                dialog = await self._probe_invite_dialog(invite_url)
+                detection["invite_dialog"] = dialog
                 return result(
                     "dry_run",
-                    "Dry run: Connect is visible in the top card; nothing was "
-                    "clicked or sent.",
+                    "Dry run: Connect is visible in the top card; "
+                    f"{self._dialog_phrase(dialog)}; nothing was clicked "
+                    "in it or sent.",
                     profile=page_text,
                 )
             await self._navigator._navigate_to_page(invite_url)
@@ -1478,6 +1716,7 @@ class ConnectionActions:
                     "Connection request sent. State after send: pending.",
                     note_sent=False,
                     profile=page_text,
+                    state_after_send="pending",
                 )
             if state == "already_connected":
                 if await self._pending_elsewhere(username, vanity):
@@ -1486,6 +1725,7 @@ class ConnectionActions:
                         "Connection request sent. State after send: pending.",
                         note_sent=False,
                         profile=page_text,
+                        state_after_send="pending",
                     )
                 return result(
                     "already_connected",
@@ -1529,16 +1769,64 @@ class ConnectionActions:
             if chosen.get("invite_href"):
                 invite_url = chosen["invite_href"]
             if dry_run:
+                dialog = await self._probe_invite_dialog(invite_url)
+                detection["invite_dialog"] = dialog
                 return result(
                     "dry_run",
                     "Dry run: Connect is reachable in the More menu "
-                    f"(signal: {chosen.get('connect_signal')}); nothing was "
-                    "clicked or sent.",
+                    f"(signal: {chosen.get('connect_signal')}); "
+                    f"{self._dialog_phrase(dialog)}; nothing was clicked in "
+                    "it or sent.",
                     profile=page_text,
+                )
+            # The deeplink first, as for the top card: measured on 7 Dec 2026,
+            # every send that reached LinkedIn's pending list went through
+            # the deeplink's dialog, and none of the in-page menu clicks did.
+            # The menu item stays the fallback, and is clicked only after a
+            # re-read shows the deeplink attempt did not land after all.
+            if ready:
+                await self._close_menu()
+            await self._navigator._navigate_to_page(invite_url)
+            submitted, note_sent, note_limit_message = await self._submit_invite_dialog(
+                note
+            )
+            if note_limit_message is not None:
+                return result(
+                    "custom_note_limit_reached",
+                    note_limit_message,
+                    note_sent=False,
+                    profile=page_text,
+                )
+            if submitted:
+                return await self._verify_sent(username, url, page_text, note_sent)
+            logger.info(
+                "Custom-invite dialog for %s did not submit; falling back to "
+                "the More-menu Connect item",
+                username,
+            )
+            state, profile = await self._settled_state(username)
+            page_text = profile.get("sections", {}).get("main_profile", "") or page_text
+            if state == "pending":
+                return result(
+                    "connected",
+                    "Connection request sent. State after send: pending.",
+                    note_sent=False,
+                    profile=page_text,
+                    state_after_send="pending",
+                )
+            report, ready = await self._probe_more_menu(vanity, mark=True)
+            detection["more_menu_retry"] = report
+            if report.get("pending"):
+                return result(
+                    "connected",
+                    "Connection request sent. State after send: pending.",
+                    note_sent=False,
+                    profile=page_text,
+                    state_after_send="pending",
                 )
             if ready and await self._click_connect_target():
                 return await self._finish_click_send(
-                    username, url, page_text, note, invite_url, deeplink_tried=False
+                    username, url, page_text, note, invite_url, deeplink_tried=True
                 )
             if ready:
                 await self._close_menu()
@@ -1599,7 +1887,7 @@ class ConnectionActions:
         Only while Connect is still offered is the deeplink tried, once, and
         only if it was not the attempt that already failed.
         """
-        if await self._dialog_is_open(timeout=5000):
+        if await self._dialog_is_open(timeout=_DIALOG_OPEN_TIMEOUT_MS):
             submitted, note_sent, note_limit_message = await self._submit_invite_dialog(
                 note
             )
@@ -1632,6 +1920,7 @@ class ConnectionActions:
                 "Connection request sent without a dialog. State after send: pending.",
                 note_sent=False,
                 profile=text,
+                state_after_send="pending",
             )
         if state == "already_connected":
             return _connection_result(
