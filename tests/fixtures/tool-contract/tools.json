@@ -95,7 +95,7 @@
         "dry_run": {
           "default": false,
           "type": "boolean",
-          "description": "When true, read the profile, open its More menu and find\nthe Connect control, but click nothing that sends or accepts\n(status dry_run when Connect is reachable). The result carries\ndry_run: true and a detection report. Default false."
+          "description": "When true, read the profile, open its More menu and find\nthe Connect control, but click nothing that sends or accepts\n(status dry_run when Connect is reachable). When Connect is\nreachable it also opens the invite dialog through LinkedIn's\ncustom-invite link, which sends nothing, reports what it found\nas detection.invite_dialog and closes it. The result carries\ndry_run: true and a detection report. Default false."
         }
       },
       "required": [

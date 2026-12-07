@@ -16,8 +16,10 @@ Before the fix four live profiles of this shape returned
 found without reading a word (the labels are swapped per locale), that the
 variants LinkedIn has served (no href, no key, a custom-invite href with an
 odd vanity) are found too, that Pending or ambiguity never opens the gate, and
-that the whole flow sends through the dialog the click opens — or, under
-``dry_run``, stops before the click.
+that the whole flow sends through the custom-invite deeplink's dialog, falls
+back to the dialog the menu click opens, reports a Send LinkedIn never shows
+as pending as ``unconfirmed`` — or, under ``dry_run``, looks at the dialog and
+sends nothing.
 """
 
 from __future__ import annotations
@@ -129,13 +131,45 @@ CONNECT_ITEM_ONCLICK = (
 )
 
 
-def _page(row: str, menu: str) -> str:
+#: LinkedIn's dialogs close on Escape; the dry run relies on it.
+CLOSES_ON_ESCAPE = """<script>
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    document.body.dataset.escaped = 'true';
+    document.querySelectorAll('[role="dialog"]').forEach((d) => d.remove());
+  });
+</script>"""
+
+
+def _page(row: str, menu: str, dialog: str = INVITE_DIALOG) -> str:
     return (
         "<html><body><main><section><h1>Test User</h1>"
         f"{row}</section></main><div id='portal'></div>"
         f"<template id='menu-tpl'>{menu}</template>"
-        f"<template id='dialog-tpl'>{INVITE_DIALOG}</template></body></html>"
+        f"<template id='dialog-tpl'>{dialog}</template>{CLOSES_ON_ESCAPE}"
+        "</body></html>"
     )
+
+
+#: The custom-invite deeplink, played in place: the profile stays loaded and
+#: the dialog mounts over it, as the deeplink's page does over its own copy.
+MOUNT_DIALOG_JS = """
+() => {
+  document.body.dataset.deeplink = 'opened';
+  document.getElementById('portal').innerHTML =
+    document.getElementById('dialog-tpl').innerHTML;
+}
+"""
+
+
+def _deeplink(page, *, serves_dialog: bool = True):
+    """Patch navigation: the deeplink mounts the dialog (or nothing)."""
+
+    async def navigate(_self, url: str, *args: Any, **kwargs: Any) -> None:
+        if "preload/custom-invite" in url and serves_dialog:
+            await page.evaluate(MOUNT_DIALOG_JS)
+
+    return patch.object(PageNavigator, "_navigate_to_page", navigate)
 
 
 def _wire_connect_item(menu: str) -> str:
@@ -526,23 +560,70 @@ class TestTopCardFallbackTarget:
 class TestTheWholeFlow:
     """``connect_with_person`` over the captured row and menu, real clicks."""
 
-    async def _load(self, page, row: str, menu: str) -> None:
-        await page.set_content(_page(row, menu))
+    async def _load(
+        self, page, row: str, menu: str, dialog: str = INVITE_DIALOG
+    ) -> None:
+        await page.set_content(_page(row, menu, dialog))
         await page.evaluate(WIRE_JS)
 
     @pytest.mark.parametrize("locale", list(LOCALES))
-    async def test_sends_through_the_dialog_the_menu_item_opens(self, dom_page, locale):
+    async def test_sends_through_the_deeplinks_dialog(self, dom_page, locale):
         await self._load(
             dom_page,
             _fixture("follow_primary_action_row_theo.html", locale),
             _wire_connect_item(_fixture("follow_primary_more_menu_theo.html", locale)),
         )
         actions = _actions(dom_page)
-        with patch.object(
-            actions,
-            "_invitation_is_pending",
-            new_callable=AsyncMock,
-            return_value=False,
+        with (
+            _deeplink(dom_page),
+            patch.object(
+                actions,
+                "_invitation_is_pending",
+                new_callable=AsyncMock,
+                return_value=False,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.connection_actions._VERIFY_SETTLE_S", 0
+            ),
+        ):
+            result = await actions.connect_with_person(USER)
+
+        assert result["status"] == "connected", result
+        assert result["state_after_send"] == "pending"
+        assert await dom_page.evaluate("document.body.dataset.deeplink") == "opened"
+        assert await dom_page.evaluate("document.body.dataset.connect") is None
+        assert await dom_page.evaluate("document.body.dataset.invite") == "sent"
+        assert (
+            await dom_page.evaluate(
+                "(attr) => document.querySelectorAll(`[${attr}]`).length",
+                CONNECT_TARGET_ATTR,
+            )
+            == 0
+        )
+
+    @pytest.mark.parametrize("locale", list(LOCALES))
+    async def test_falls_back_to_the_dialog_the_menu_item_opens(self, dom_page, locale):
+        await self._load(
+            dom_page,
+            _fixture("follow_primary_action_row_theo.html", locale),
+            _wire_connect_item(_fixture("follow_primary_more_menu_theo.html", locale)),
+        )
+        actions = _actions(dom_page)
+        with (
+            _deeplink(dom_page, serves_dialog=False),
+            patch.object(
+                actions,
+                "_invitation_is_pending",
+                new_callable=AsyncMock,
+                return_value=False,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.connection_actions._DIALOG_OPEN_TIMEOUT_MS",
+                500,
+            ),
+            patch(
+                "linkedin_mcp_server.linkedin.connection_actions._VERIFY_SETTLE_S", 0
+            ),
         ):
             result = await actions.connect_with_person(USER)
 
@@ -565,11 +646,14 @@ class TestTheWholeFlow:
             _wire_connect_item(_fixture("follow_primary_more_menu_theo.html")),
         )
         actions = _actions(dom_page)
-        with patch.object(
-            actions,
-            "_invitation_is_pending",
-            new_callable=AsyncMock,
-            return_value=False,
+        with (
+            _deeplink(dom_page),
+            patch.object(
+                actions,
+                "_invitation_is_pending",
+                new_callable=AsyncMock,
+                return_value=False,
+            ),
         ):
             result = await actions.connect_with_person(USER, note="Hello there")
 
@@ -577,26 +661,36 @@ class TestTheWholeFlow:
         assert result["note_sent"] is True
         assert await dom_page.evaluate("document.body.dataset.note") == "Hello there"
 
-    async def test_dry_run_opens_the_menu_and_clicks_nothing_else(self, dom_page):
+    async def test_dry_run_looks_at_the_dialog_and_sends_nothing(self, dom_page):
         await self._load(
             dom_page,
             _fixture("follow_primary_action_row_theo.html"),
             _wire_connect_item(_fixture("follow_primary_more_menu_theo.html")),
         )
         actions = _actions(dom_page)
-        with patch.object(
-            actions,
-            "_invitation_is_pending",
-            new_callable=AsyncMock,
-            return_value=False,
-        ) as sent_list:
+        with (
+            _deeplink(dom_page),
+            patch.object(
+                actions,
+                "_invitation_is_pending",
+                new_callable=AsyncMock,
+                return_value=False,
+            ) as sent_list,
+        ):
             result = await actions.connect_with_person(USER, note="Hi", dry_run=True)
 
         assert result["status"] == "dry_run"
         assert result["dry_run"] is True
         assert result["detection"]["connect_via"] == "more_menu"
         assert result["detection"]["more_menu"]["connect"]["connect_signal"] == "key"
+        dialog = result["detection"]["invite_dialog"]
+        assert dialog["opened"] is True
+        assert dialog["send_ready"] is True
+        assert dialog["secondary"] is True
+        assert "usable Send button" in result["message"]
         assert await dom_page.evaluate("document.body.dataset.more") == "opened"
+        assert await dom_page.evaluate("document.body.dataset.deeplink") == "opened"
+        assert await dom_page.evaluate("document.body.dataset.escaped") == "true"
         assert await dom_page.evaluate("document.body.dataset.connect") is None
         assert await dom_page.evaluate("document.body.dataset.invite") is None
         assert (
@@ -645,3 +739,49 @@ class TestTheWholeFlow:
 
         assert result["status"] == "pending"
         assert await dom_page.evaluate("document.body.dataset.invite") is None
+
+
+#: The dialog of the 7 Dec 2026 false sends, as far as the outcome shows: Send
+#: is clicked, the dialog closes, and LinkedIn records nothing. The profile
+#: still reads follow_only afterwards.
+SEND_THAT_DOES_NOT_LAND = """
+<div role="dialog" id="invite">
+  <h2>Add a note to your invitation?</h2>
+  <button>Add a note</button>
+  <button onclick="document.body.dataset.invite = 'clicked';
+    document.getElementById('invite').remove()">Send without a note</button>
+</div>
+"""
+
+
+class TestASendLinkedInDoesNotRecord:
+    async def test_is_unconfirmed_and_names_the_state_it_read(self, dom_page):
+        await dom_page.set_content(
+            _page(
+                _fixture("follow_primary_action_row_theo.html"),
+                _wire_connect_item(_fixture("follow_primary_more_menu_theo.html")),
+                SEND_THAT_DOES_NOT_LAND,
+            )
+        )
+        await dom_page.evaluate(WIRE_JS)
+        actions = _actions(dom_page)
+        with (
+            _deeplink(dom_page),
+            patch.object(
+                actions,
+                "_invitation_is_pending",
+                new_callable=AsyncMock,
+                return_value=False,
+            ) as sent_list,
+            patch(
+                "linkedin_mcp_server.linkedin.connection_actions._VERIFY_SETTLE_S", 0
+            ),
+        ):
+            result = await actions.connect_with_person(USER)
+
+        assert await dom_page.evaluate("document.body.dataset.invite") == "clicked"
+        assert result["status"] == "unconfirmed", result
+        assert result["state_after_send"] == "follow_only"
+        assert "follow_only" in result["message"]
+        # The sent list was asked before giving up on the send.
+        sent_list.assert_awaited()

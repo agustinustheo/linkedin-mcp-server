@@ -19,7 +19,7 @@ a page-owning collaborator.
 | `capture` | `CaptureMode`, `CapturePlan`, `OverlayRootNotFoundError`, `RATE_LIMIT_RETRY_DELAY`, `SectionCapture`, `capture_plan_for_url()` | `page-owning` |
 | `company` | `CompanyReader` | `browser-free` |
 | `connection` | `ActionSignals`, `ConnectionState`, `detect_connection_state()`, `offers_connect()` | `browser-free` |
-| `connection_actions` | `ACTION_SIGNALS_JS`, `CLICK_INCOMING_ACCEPT_JS`, `CONNECT_TARGET_ATTR`, `ConnectionActions`, `INVITATION_PENDING_JS`, `MARK_TOP_CARD_CONNECT_JS`, `MORE_EXPANDED_JS`, `MORE_MENU_SCAN_JS`, `OPEN_MORE_BUTTON_JS`, `ReadMainProfile`, `SENT_INVITATIONS_URL` | `page-owning` |
+| `connection_actions` | `ACTION_SIGNALS_JS`, `CLICK_INCOMING_ACCEPT_JS`, `CONNECT_TARGET_ATTR`, `ConnectionActions`, `INVITATION_PENDING_JS`, `INVITE_DIALOG_ATTR`, `INVITE_DIALOG_SCAN_JS`, `INVITE_PRIMARY_ATTR`, `INVITE_SECONDARY_ATTR`, `MARK_TOP_CARD_CONNECT_JS`, `MORE_EXPANDED_JS`, `MORE_MENU_SCAN_JS`, `OPEN_MORE_BUTTON_JS`, `ReadMainProfile`, `SENT_INVITATIONS_URL` | `page-owning` |
 | `connection_count` | `CONNECTIONS_URL`, `ConnectionCount`, `ConnectionCountReader`, `parse_count()`, `pick_header()` | `page-owning` |
 | `content` | `PageContentReader` | `page-owning` |
 | `contracts` | `ExtractedSection`, `FilterValidationError`, `RATE_LIMITED_SECTION_TEXT`, `SEND_INTERRUPTED_WARNING`, `before_the_reply_deadline()`, `list_incomplete_section_error()`, `message_action_result()`, `normalize_message_text()`, `rate_limited_section_error()`, `refuse_an_invalid_message()`, `refuse_an_invalid_reply()`, `reply_action_result()` | `browser-free` |
