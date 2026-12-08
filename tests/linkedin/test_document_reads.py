@@ -261,7 +261,7 @@ async def _add_note(page: Any) -> Any:
 
 async def _quota_probe(page: Any) -> Any:
     actions = _connections(page)
-    page.element.count = AsyncMock(side_effect=[0, 3])
+    page.element.count = AsyncMock(return_value=0)
     with (
         patch.object(actions, "_dialog_is_open", AsyncMock(return_value=True)),
         patch.object(

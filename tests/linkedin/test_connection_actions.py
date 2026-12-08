@@ -19,8 +19,25 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from patchright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from linkedin_mcp_server.core.exceptions import (
+    AccountRestrictedError,
+    AuthenticationError,
+    OffLinkedInLandingError,
+    ProxyConnectionError,
+    RateLimitError,
+)
+from linkedin_mcp_server.core.throttle import (
+    _record as record_throttle,
+    browser_call_record,
+)
 from linkedin_mcp_server.linkedin.connection import ActionSignals
-from linkedin_mcp_server.linkedin.connection_actions import ConnectionActions
+from linkedin_mcp_server.linkedin.connection_actions import (
+    _DIALOG_PREMIUM_LINK_SELECTOR,
+    INVITE_PRIMARY_ATTR,
+    INVITE_SECONDARY_ATTR,
+    SENT_INVITATIONS_URL,
+    ConnectionActions,
+)
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.session import PageSession
 
@@ -137,10 +154,10 @@ def _not_on_sent_list(actions: ConnectionActions):
 
 class TestConnectWithPerson:
     async def test_connectable_navigates_deeplink_and_verifies(self, mock_page):
-        """Connect via deeplink: dialog opens, submit succeeds, anchor disappears."""
+        """Connect via deeplink: dialog opens, submit succeeds, one light verify."""
         text = "Jane\n\n· 3rd\n\nEngineer\n\nConnect\nMore\nAbout\n"
-        post_text = "Jane\n\n· 3rd\n\nEngineer\n\nMessage\nPending\nMore\nAbout\n"
-        actions = _actions(mock_page, _reads(text, post_text))
+        reads = _reads(text)
+        actions = _actions(mock_page, reads)
 
         with (
             patch.object(
@@ -174,15 +191,18 @@ class TestConnectWithPerson:
 
         assert result["status"] == "connected"
         assert result["state_after_send"] == "pending"
-        mock_nav.assert_awaited_once()
-        await_args = mock_nav.await_args
-        assert await_args is not None
-        assert "preload/custom-invite" in await_args.args[0]
+        # Initial full profile read only; verification uses a light navigation.
+        reads.assert_awaited_once_with("testuser")
+        nav_urls = [c.args[0] for c in mock_nav.await_args_list]
+        assert len(nav_urls) == 2
+        assert "preload/custom-invite" in nav_urls[0]
+        assert nav_urls[1] == "https://www.linkedin.com/in/testuser/"
 
     async def test_connectable_send_failed_when_anchor_persists(self, mock_page):
-        """Profile still exposes Connect after the settle retry → send_failed."""
+        """Profile still exposes Connect after the light post-send read → send_failed."""
         text = "Jane\n\n· 3rd\n\nEngineer\n\nConnect\nMore\nAbout\n"
-        actions = _actions(mock_page, _reads(text, text, text))
+        reads = _reads(text)
+        actions = _actions(mock_page, reads)
 
         with (
             patch.object(
@@ -190,7 +210,6 @@ class TestConnectWithPerson:
                 "_read_action_signals",
                 new_callable=AsyncMock,
                 side_effect=[
-                    _signals(invite=True),
                     _signals(invite=True),
                     _signals(invite=True),
                 ],
@@ -215,9 +234,10 @@ class TestConnectWithPerson:
 
         assert result["status"] == "send_failed"
         assert result["state_after_send"] == "connectable"
+        reads.assert_awaited_once_with("testuser")
 
     @pytest.mark.parametrize(
-        ("retry_signals", "status", "state"),
+        ("post_signals", "status", "state"),
         [
             (
                 _signals(labeled_anchor=True, pending_control=True),
@@ -228,15 +248,19 @@ class TestConnectWithPerson:
         ],
         ids=["pending", "accepted-meanwhile"],
     )
-    async def test_connectable_connected_on_settle_retry(
-        self, mock_page, retry_signals, status, state
+    async def test_connectable_verifies_after_randomized_settle_pause(
+        self, mock_page, monkeypatch, post_signals, status, state
     ):
-        """The first post-send read still renders Connect; only a settle
-        retry that sees the invitation pending reports connected. Anything
-        else, even a state that reads as accepted, is unconfirmed."""
+        """After Send, _verify_sent pauses a randomized 2.5–5.0s then does one
+        light profile re-read (never a second full profile read). Only pending
+        reports connected; anything else is unconfirmed."""
+        monkeypatch.setattr(
+            "linkedin_mcp_server.linkedin.connection_actions._VERIFY_SETTLE_S",
+            (2.5, 5.0),
+        )
         text = "Jane\n\n· 2nd\n\nEngineer\n\nConnect\nMore\nAbout\n"
-        post = "Jane\n\n· 2nd\n\nEngineer\n\nMessage\nPending\nMore\nAbout\n"
-        actions = _actions(mock_page, _reads(text, text, post))
+        reads = _reads(text)
+        actions = _actions(mock_page, reads)
 
         with (
             patch.object(
@@ -245,11 +269,15 @@ class TestConnectWithPerson:
                 new_callable=AsyncMock,
                 side_effect=[
                     _signals(invite=True),
-                    _signals(invite=True),
-                    retry_signals,
+                    post_signals,
                 ],
             ),
-            patch.object(PageNavigator, "_navigate_to_page", new_callable=AsyncMock),
+            patch.object(
+                PageNavigator, "_navigate_to_page", new_callable=AsyncMock
+            ) as mock_nav,
+            patch.object(
+                PageSession, "check_rate_limit", new_callable=AsyncMock
+            ) as mock_rl,
             patch.object(
                 actions, "_dialog_is_open", new_callable=AsyncMock, return_value=True
             ),
@@ -275,19 +303,27 @@ class TestConnectWithPerson:
         assert result["status"] == status
         assert result["state_after_send"] == state
         assert state in result["message"]
+        reads.assert_awaited_once_with("testuser")
+        mock_rl.assert_awaited_once()
         mock_sleep.assert_awaited_once()
+        assert mock_sleep.await_args is not None
+        slept = mock_sleep.await_args.args[0]
+        assert 2.5 <= slept <= 5.0
+        assert [c.args[0] for c in mock_nav.await_args_list][1] == (
+            "https://www.linkedin.com/in/testuser/"
+        )
 
     @pytest.mark.parametrize(
-        "retry_signals",
+        "post_signals",
         [_signals(), _signals(compose=True, labeled_action=True)],
         ids=["unreadable", "follow-only"],
     )
-    async def test_settle_retry_without_pending_keeps_send_failed(
-        self, mock_page, retry_signals
+    async def test_light_verify_without_pending_is_unconfirmed(
+        self, mock_page, post_signals
     ):
-        """Only a pending invitation on the retry is evidence it landed."""
+        """Non-connectable, non-pending light verify without sent-list match is unconfirmed."""
         text = "Jane\n\n· 2nd\n\nEngineer\n\nConnect\nMore\nAbout\n"
-        actions = _actions(mock_page, _reads(text, text, ""))
+        actions = _actions(mock_page, _reads(text))
 
         with (
             patch.object(
@@ -296,8 +332,7 @@ class TestConnectWithPerson:
                 new_callable=AsyncMock,
                 side_effect=[
                     _signals(invite=True),
-                    _signals(invite=True),
-                    retry_signals,
+                    post_signals,
                 ],
             ),
             patch.object(PageNavigator, "_navigate_to_page", new_callable=AsyncMock),
@@ -318,7 +353,7 @@ class TestConnectWithPerson:
         ):
             result = await actions.connect_with_person("testuser")
 
-        assert result["status"] == "send_failed"
+        assert result["status"] == "unconfirmed"
 
     async def test_connectable_no_dialog_returns_connect_unavailable(self, mock_page):
         """Deeplink opened but no dialog appeared → connect_unavailable."""
@@ -401,7 +436,6 @@ class TestConnectWithPerson:
                 side_effect=[
                     _signals(invite=True),
                     _signals(compose=True),
-                    _signals(compose=True),
                 ],
             ),
             patch.object(PageNavigator, "_navigate_to_page", new_callable=AsyncMock),
@@ -431,13 +465,17 @@ class TestConnectWithPerson:
         assert "State after send: pending" in result["message"]
 
     async def test_invitation_is_pending_reads_the_sent_page(self, mock_page):
-        """The helper navigates to the sent page and asks the page for the anchor."""
+        """The helper navigates to the sent page, checks rate limit, and passes names."""
         actions = _actions(mock_page)
+        mock_page.url = SENT_INVITATIONS_URL
 
         with (
             patch.object(
                 PageNavigator, "_navigate_to_page", new_callable=AsyncMock
             ) as mock_nav,
+            patch.object(
+                PageSession, "check_rate_limit", new_callable=AsyncMock
+            ) as mock_rl,
             patch.object(
                 PageSession,
                 "run_on_linkedin",
@@ -446,14 +484,101 @@ class TestConnectWithPerson:
             ) as mock_run,
         ):
             mock_page.wait_for_selector = AsyncMock()
-            assert await actions._invitation_is_pending("testuser") is True
+            assert await actions._invitation_is_pending("testuser", "old-slug") is True
 
         nav_args = mock_nav.await_args
         run_args = mock_run.await_args
         assert nav_args is not None
         assert run_args is not None
         assert "invitation-manager/sent" in nav_args.args[0]
-        assert run_args.args[1] == "testuser"
+        mock_rl.assert_awaited_once()
+        assert run_args.args[1] == ["testuser", "old-slug"]
+
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            AuthenticationError("reauth"),
+            AccountRestrictedError(),
+            RateLimitError("slow down", suggested_wait_time=60),
+            ProxyConnectionError("proxy down"),
+            OffLinkedInLandingError("https://portal.invalid"),
+        ],
+        ids=["auth", "restricted", "rate-limit", "proxy", "off-linkedin"],
+    )
+    async def test_invitation_is_pending_reraises_operation_errors(
+        self, mock_page, exc
+    ):
+        """LinkedInOperationError subclasses propagate instead of returning False."""
+        actions = _actions(mock_page)
+
+        with (
+            patch.object(
+                PageNavigator,
+                "_navigate_to_page",
+                new_callable=AsyncMock,
+                side_effect=exc,
+            ),
+            pytest.raises(type(exc)),
+        ):
+            await actions._invitation_is_pending("testuser")
+
+    async def test_invitation_is_pending_reraises_rate_limit_from_check(
+        self, mock_page
+    ):
+        """check_rate_limit() runs after navigating and its RateLimitError propagates."""
+        actions = _actions(mock_page)
+        mock_page.url = SENT_INVITATIONS_URL
+
+        with (
+            patch.object(PageNavigator, "_navigate_to_page", new_callable=AsyncMock),
+            patch.object(
+                PageSession,
+                "check_rate_limit",
+                new_callable=AsyncMock,
+                side_effect=RateLimitError("throttled", suggested_wait_time=45),
+            ),
+            pytest.raises(RateLimitError),
+        ):
+            await actions._invitation_is_pending("testuser")
+
+    @pytest.mark.parametrize(
+        "landed_url",
+        [
+            "https://www.linkedin.com/feed/",
+            "https://www.linkedin.com/mynetwork/invitation-manager/received/",
+            "https://www.linkedin.com/in/testuser/",
+        ],
+        ids=["feed", "received", "profile"],
+    )
+    async def test_invitation_is_pending_returns_false_on_wrong_path(
+        self, mock_page, landed_url
+    ):
+        """A redirect away from /mynetwork/invitation-manager/sent never matches."""
+        actions = _actions(mock_page)
+        mock_page.url = landed_url
+
+        with (
+            patch.object(PageNavigator, "_navigate_to_page", new_callable=AsyncMock),
+            patch.object(PageSession, "check_rate_limit", new_callable=AsyncMock),
+            patch.object(
+                PageSession, "run_on_linkedin", new_callable=AsyncMock
+            ) as mock_run,
+        ):
+            assert await actions._invitation_is_pending("testuser") is False
+
+        mock_run.assert_not_awaited()
+
+    async def test_pending_elsewhere_checks_both_names_in_one_navigation(
+        self, mock_page
+    ):
+        """Different username and redirected vanity are checked in one call."""
+        actions = _actions(mock_page)
+        with patch.object(
+            actions, "_invitation_is_pending", new_callable=AsyncMock, return_value=True
+        ) as mock_pending:
+            assert await actions._pending_elsewhere("old-slug", "new-slug") is True
+
+        mock_pending.assert_awaited_once_with("old-slug", "new-slug")
 
     async def test_returns_self_profile_via_edit_intro_anchor(self, mock_page):
         """Editing-your-own-profile anchor blocks connect attempts."""
@@ -527,10 +652,10 @@ class TestConnectWithPerson:
         assert result["state_after_send"] == "pending"
         mock_open_more.assert_awaited_once()
         mock_click.assert_not_awaited()
-        mock_nav.assert_awaited_once()
-        await_args = mock_nav.await_args
-        assert await_args is not None
-        assert "preload/custom-invite" in await_args.args[0]
+        nav_urls = [c.args[0] for c in mock_nav.await_args_list]
+        assert len(nav_urls) == 2
+        assert "preload/custom-invite" in nav_urls[0]
+        assert nav_urls[1] == "https://www.linkedin.com/in/testuser/"
 
     async def test_follow_only_after_more_does_not_send(self, mock_page):
         """Pending or genuinely follow-only profile: invite anchor never
@@ -796,9 +921,10 @@ class TestConnectWithPerson:
         assert result["status"] == "connected"
         assert "pending" in result["message"]
         mock_open_more.assert_not_awaited()
-        mock_nav.assert_awaited_once_with(
-            "https://www.linkedin.com/preload/custom-invite/?vanityName=testuser"
-        )
+        assert [c.args[0] for c in mock_nav.await_args_list] == [
+            "https://www.linkedin.com/preload/custom-invite/?vanityName=testuser",
+            "https://www.linkedin.com/in/testuser/",
+        ]
         mock_submit.assert_awaited_once()
 
     async def test_returns_incoming_request_accepted(self, mock_page):
@@ -1014,9 +1140,7 @@ class TestInviteDialog:
         result = await actions._get_premium_upsell_message(timeout=1234)
 
         assert result == PREMIUM_MESSAGE
-        mock_page.locator.assert_called_once_with(
-            'dialog[open] a[href*="/premium/"], [role="dialog"] a[href*="/premium/"]'
-        )
+        mock_page.locator.assert_called_once_with(_DIALOG_PREMIUM_LINK_SELECTOR)
         premium_link.wait_for.assert_awaited_once_with(state="visible", timeout=1234)
 
     async def test_reports_premium_after_add_note(self, mock_page):
@@ -1090,10 +1214,18 @@ class TestInviteDialog:
             return textarea if "textarea" in selector else buttons
 
         mock_page.locator.side_effect = locator_for
-        # Textarea mounts successfully, and afterwards the dialog closes on
-        # schedule after Send — both are plain "did not time out" waits, and
-        # the Premium banner is present in the DOM throughout regardless.
-        mock_page.wait_for_selector = AsyncMock(return_value=None)
+        dialog_open = {"value": True}
+
+        async def wait_selector(selector: str, **_kwargs):
+            if "data-mcp-invite-dialog" in selector:
+                dialog_open["value"] = False
+
+        async def upsell_while_open(*_args, **_kwargs):
+            # Benign nudge banner lives inside the invite dialog and unmounts
+            # once the dialog closes.
+            return PREMIUM_MESSAGE if dialog_open["value"] else None
+
+        mock_page.wait_for_selector = AsyncMock(side_effect=wait_selector)
 
         with (
             patch.object(
@@ -1115,7 +1247,7 @@ class TestInviteDialog:
                 actions,
                 "_get_premium_upsell_message",
                 new_callable=AsyncMock,
-                return_value=PREMIUM_MESSAGE,
+                side_effect=upsell_while_open,
             ) as mock_message,
         ):
             result = await actions._submit_invite_dialog("Hello")
@@ -1124,13 +1256,9 @@ class TestInviteDialog:
         # call rather than returning the instant the banner is detectable.
         mock_fill.assert_awaited_once_with("Hello")
         assert result == (True, True, None)
-        # Neither the reveal-step check nor the post-submit check calls
-        # _get_premium_upsell_message on this path: the textarea appeared
-        # (skips the reveal-step gate) and the dialog closed on schedule
-        # (skips the post-submit gate). A version that still gates either
-        # check on banner presence alone would call this and return a
-        # blocked result instead of (True, True, None) above.
-        mock_message.assert_not_called()
+        # Only the brief post-close replacement check runs (seeing None once the
+        # invite dialog closed); the reveal step never called it.
+        mock_message.assert_awaited_once_with(timeout=500)
 
     @pytest.mark.parametrize(
         "recount",
@@ -1387,43 +1515,40 @@ class TestInviteDialog:
         mock_page.wait_for_selector.assert_awaited_once()
 
     async def test_the_quota_probe_never_clicks_the_primary_button(self, mock_page):
-        """The probe opens the note editor and touches nothing else.
-
-        It runs only on profiles the write gate already refused, so a click
-        on the dialog's *last* button would send the invitation this workflow
-        decided not to send. The index ``btn_count - 2`` is the whole of that
-        guarantee, and nothing else held it: every case that drives the probe
-        through ``connect_with_person`` replaces it wholesale.
-        """
+        """The probe opens the note editor via _settle_invite_dialog +
+        _click_dialog_secondary_button and never clicks the primary button."""
         actions = _actions(mock_page)
-        clicks: list[int] = []
-
-        def button_at(index: int):
-            button = held_in(MagicMock())
-
-            async def click(*_args, **_kwargs):
-                clicks.append(index)
-
-            button.click = AsyncMock(side_effect=click)
-            return button
-
-        # The legacy three-button invite dialog: dismiss, "Add a note", Send.
-        buttons = MagicMock()
-        buttons.count = AsyncMock(return_value=3)
-        buttons.nth = MagicMock(side_effect=button_at)
         textarea = MagicMock()
         textarea.count = AsyncMock(return_value=0)
-
-        def locator_for(selector: str):
-            return textarea if "textarea" in selector else buttons
-
-        mock_page.locator.side_effect = locator_for
+        mock_page.locator.return_value = textarea
         mock_page.wait_for_selector = AsyncMock()
+        clicked_attrs: list[str] = []
+
+        async def record_click(attr: str, **_kwargs) -> bool:
+            clicked_attrs.append(attr)
+            return True
 
         with (
             patch.object(
                 actions, "_dialog_is_open", new_callable=AsyncMock, return_value=True
             ),
+            patch.object(
+                actions,
+                "_scan_invite_dialog",
+                new_callable=AsyncMock,
+                return_value={"found": True, "primary": True, "secondary": True},
+            ),
+            patch.object(
+                actions,
+                "_click_marked",
+                new_callable=AsyncMock,
+                side_effect=record_click,
+            ),
+            patch.object(
+                actions,
+                "_click_dialog_primary_button",
+                new_callable=AsyncMock,
+            ) as mock_primary,
             patch.object(
                 actions,
                 "_get_premium_upsell_message",
@@ -1438,8 +1563,155 @@ class TestInviteDialog:
             message = await actions._probe_invite_note_limit()
 
         assert message == PREMIUM_MESSAGE
-        assert clicks == [1]
+        assert clicked_attrs == [INVITE_SECONDARY_ATTR]
+        assert INVITE_PRIMARY_ATTR not in clicked_attrs
+        mock_primary.assert_not_awaited()
         mock_dismiss.assert_awaited_once()
+
+    async def test_reports_replacement_premium_upsell_after_dialog_closes(
+        self, mock_page
+    ):
+        """A visible Premium upsell dialog mounting after the invite dialog
+        closes is reported as a note-limit block."""
+        actions = _actions(mock_page)
+        textarea = MagicMock()
+        textarea.count = AsyncMock(return_value=1)
+        mock_page.locator.return_value = textarea
+        # Marked invite dialog closes cleanly.
+        mock_page.wait_for_selector = AsyncMock(return_value=None)
+
+        with (
+            patch.object(
+                actions, "_dialog_is_open", new_callable=AsyncMock, return_value=True
+            ),
+            patch.object(
+                actions,
+                "_fill_dialog_textarea",
+                new_callable=AsyncMock,
+                return_value=True,
+            ),
+            patch.object(
+                actions,
+                "_click_dialog_primary_button",
+                new_callable=AsyncMock,
+                return_value=True,
+            ),
+            patch.object(
+                actions,
+                "_get_premium_upsell_message",
+                new_callable=AsyncMock,
+                return_value=PREMIUM_MESSAGE,
+            ) as mock_message,
+            patch.object(
+                actions, "_dismiss_dialog", new_callable=AsyncMock
+            ) as mock_dismiss,
+        ):
+            result = await actions._submit_invite_dialog("Hello")
+
+        assert result == (False, False, PREMIUM_MESSAGE)
+        mock_message.assert_awaited_once_with(timeout=500)
+        mock_dismiss.assert_awaited_once()
+
+    @pytest.mark.parametrize(
+        ("enabled", "aria_disabled", "expected_sent"),
+        [
+            (False, None, False),
+            (True, "true", False),
+            (True, None, True),
+        ],
+        ids=["disabled-prop", "aria-disabled", "enabled"],
+    )
+    async def test_enter_fallback_requires_enabled_primary_button(
+        self, mock_page, enabled, aria_disabled, expected_sent
+    ):
+        """Enter fallback runs only when button.is_enabled() and aria-disabled != 'true'."""
+        actions = _actions(mock_page)
+        button = held_in(MagicMock())
+        button.count = AsyncMock(return_value=1)
+        button.first = button
+        button.is_enabled = AsyncMock(return_value=enabled)
+        button.get_attribute = AsyncMock(return_value=aria_disabled)
+        button.press = AsyncMock()
+        mock_page.locator.return_value = button
+
+        with (
+            patch.object(
+                actions,
+                "_scan_invite_dialog",
+                new_callable=AsyncMock,
+                return_value={
+                    "found": True,
+                    "primary": True,
+                    "primary_disabled": False,
+                },
+            ),
+            patch.object(
+                actions, "_click_marked", new_callable=AsyncMock, return_value=False
+            ),
+        ):
+            sent = await actions._click_dialog_primary_button()
+
+        assert sent is expected_sent
+        if expected_sent:
+            button.press.assert_awaited_once_with("Enter")
+        else:
+            button.press.assert_not_awaited()
+
+    async def test_polls_for_send_to_enable_after_filling_note(
+        self, mock_page, monkeypatch
+    ):
+        """After filling a note, _submit_invite_dialog polls until Send enables."""
+        monkeypatch.setattr(
+            "linkedin_mcp_server.linkedin.connection_actions._NOTE_SEND_ENABLE_INTERVAL_S",
+            0,
+        )
+        actions = _actions(mock_page)
+        textarea = MagicMock()
+        textarea.count = AsyncMock(return_value=1)
+        mock_page.locator.return_value = textarea
+        mock_page.wait_for_selector = AsyncMock(return_value=None)
+
+        scans = [
+            # _settle_invite_dialog (timeout=0 -> 1 call)
+            {"found": True, "primary": True, "primary_disabled": True},
+            # _wait_primary_enabled poll 1 (still disabled)
+            {"found": True, "primary": True, "primary_disabled": True},
+            # _wait_primary_enabled poll 2 (enabled!)
+            {"found": True, "primary": True, "primary_disabled": False},
+            # _click_dialog_primary_button scan
+            {"found": True, "primary": True, "primary_disabled": False},
+        ]
+
+        with (
+            patch.object(
+                actions, "_dialog_is_open", new_callable=AsyncMock, return_value=True
+            ),
+            patch.object(
+                actions,
+                "_scan_invite_dialog",
+                new_callable=AsyncMock,
+                side_effect=scans,
+            ),
+            patch.object(
+                actions,
+                "_fill_dialog_textarea",
+                new_callable=AsyncMock,
+                return_value=True,
+            ),
+            patch.object(
+                actions, "_click_marked", new_callable=AsyncMock, return_value=True
+            ) as mock_click,
+            patch.object(
+                actions,
+                "_get_premium_upsell_message",
+                new_callable=AsyncMock,
+                return_value=None,
+            ),
+        ):
+            result = await actions._submit_invite_dialog("Hello")
+
+        assert result == (True, True, None)
+        mock_click.assert_awaited_once_with(INVITE_PRIMARY_ATTR, timeout=5000)
 
     async def test_a_note_reveals_the_textarea_before_send(self, mock_page):
         """With a note, "Add a note" (the footer button before Send) is
@@ -1623,11 +1895,13 @@ class TestMoreMenuAndFallback:
 
         assert result["status"] == "connected", result
         m["open_more"].assert_awaited_once()
+        m["scan"].assert_awaited_with("testuser", mark=False)
         m["click"].assert_not_awaited()
         m["submit"].assert_awaited_once()
-        m["nav"].assert_awaited_once_with(
-            "https://www.linkedin.com/preload/custom-invite/?vanityName=testuser"
-        )
+        assert [c.args[0] for c in m["nav"].await_args_list] == [
+            "https://www.linkedin.com/preload/custom-invite/?vanityName=testuser",
+            "https://www.linkedin.com/in/testuser/",
+        ]
 
     async def test_a_connected_profile_with_no_connect_in_more_is_connected(
         self, mock_page
@@ -1748,7 +2022,10 @@ class TestMoreMenuAndFallback:
         m["mark_top"].assert_awaited_once()
         m["click"].assert_awaited_once()
         assert m["submit"].await_count == 2
-        m["nav"].assert_awaited_once()  # the deeplink, once
+        assert [c.args[0] for c in m["nav"].await_args_list] == [
+            "https://www.linkedin.com/preload/custom-invite/?vanityName=testuser",
+            "https://www.linkedin.com/in/testuser/",
+        ]
 
     async def test_a_failed_deeplink_that_landed_anyway_is_not_sent_again(
         self, mock_page
@@ -1887,7 +2164,10 @@ class TestMoreMenuAndFallback:
         )
 
         assert result["status"] == "connected", result
-        m["nav"].assert_awaited_once()
+        assert [c.args[0] for c in m["nav"].await_args_list] == [
+            "https://www.linkedin.com/preload/custom-invite/?vanityName=testuser",
+            "https://www.linkedin.com/in/testuser/",
+        ]
         m["click"].assert_awaited_once()
         assert m["submit"].await_count == 2
         assert m["open_more"].await_count == 2
@@ -1910,3 +2190,185 @@ class TestMoreMenuAndFallback:
         assert result["state_after_send"] == "pending"
         m["click"].assert_not_awaited()
         assert m["open_more"].await_count == 1
+
+    async def test_top_card_fallback_pending_in_more_menu_returns_connected(
+        self, mock_page
+    ):
+        """Top-card deeplink didn't submit, re-read shows no top-card Connect,
+        and the More-menu fallback finds Pending → connected (not connect_unavailable)."""
+        actions = _actions(mock_page, _reads(self.TEXT, self.TEXT))
+        result, m = await self._run(
+            actions,
+            self._patches(
+                actions,
+                signals=[self.TOP_CONNECT, self.FOLLOW],
+                menu=_menu(pending=True),
+                submit=[(False, False, None)],
+            ),
+        )
+
+        assert result["status"] == "connected"
+        assert result["state_after_send"] == "pending"
+        m["click"].assert_not_awaited()
+
+    async def test_more_menu_fallback_pending_on_sent_list_returns_connected(
+        self, mock_page
+    ):
+        """More-menu deeplink didn't submit, retry menu has no Connect/Pending,
+        but sent list holds the invitation → connected (not pre-send pending)."""
+        actions = _actions(mock_page, _reads(self.TEXT, self.TEXT))
+        patches = list(
+            self._patches(
+                actions,
+                signals=[self.FOLLOW, self.FOLLOW],
+                menu=_menu(),
+                submit=[(False, False, None)],
+            )
+        )
+        # First More-menu scan (mark=False) finds Connect; retry scans (mark=True) see none.
+        patches[2] = patch.object(
+            actions,
+            "_scan_more_menu",
+            new_callable=AsyncMock,
+            side_effect=lambda _u, *, mark: _menu() if not mark else _menu(None),
+        )
+        result, m = await self._run(actions, tuple(patches), on_sent_list=True)
+
+        assert result["status"] == "connected"
+        assert result["state_after_send"] == "pending"
+        m["click"].assert_not_awaited()
+
+
+class TestThrottleRaisesRateLimit:
+    """Throttling observed during connect_with_person raises RateLimitError
+    so error_handler feeds the paging guard instead of masking it as a
+    non-confirmed status."""
+
+    @staticmethod
+    def _record_429(retry_after: int | None = None) -> None:
+        headers = {"retry-after": str(retry_after)} if retry_after is not None else {}
+        response = MagicMock(
+            status=429,
+            url="https://www.linkedin.com/voyager/api/relationships/invitations",
+            headers=headers,
+            request=object(),
+        )
+        record_throttle(response)
+
+    async def test_pre_send_section_error_rate_limit_raises(self, mock_page):
+        """A main_profile section_error with error_type=='rate_limit' raises
+        RateLimitError without the post-send caveat."""
+        read = AsyncMock(
+            return_value={
+                "url": "https://www.linkedin.com/in/testuser/",
+                "sections": {},
+                "section_errors": {
+                    "main_profile": {
+                        "error_type": "rate_limit",
+                        "error_message": "[Rate limited] blocked",
+                    }
+                },
+            }
+        )
+        actions = _actions(mock_page, read)
+
+        with pytest.raises(RateLimitError) as caught:
+            await actions.connect_with_person("testuser")
+
+        assert caught.value.suggested_wait_time == 300
+        assert caught.value.caveat is None
+
+    async def test_pre_send_throttle_evidence_raises_with_retry_after(self, mock_page):
+        """A 429 during pre-send profile checks raises RateLimitError with Retry-After
+        and no post-send caveat."""
+        actions = _actions(mock_page, _reads("Jane\n\nFollow\nMore\n"))
+
+        with (
+            browser_call_record(),
+            _not_on_sent_list(actions),
+            patch.object(
+                actions,
+                "_read_action_signals",
+                new_callable=AsyncMock,
+                return_value=_signals(),
+            ),
+            patch.object(
+                actions, "_open_more_menu", new_callable=AsyncMock, return_value=False
+            ),
+        ):
+            self._record_429(retry_after=90)
+            with pytest.raises(RateLimitError) as caught:
+                await actions.connect_with_person("testuser")
+
+        assert caught.value.suggested_wait_time == 90
+        assert caught.value.caveat is None
+
+    @pytest.mark.parametrize(
+        "post_signals",
+        [_signals(compose=True, labeled_action=True), _signals(invite=True)],
+        ids=["unconfirmed", "send_failed"],
+    )
+    async def test_post_send_throttle_raises_with_caveat(self, mock_page, post_signals):
+        """A 429 during a send that did not confirm raises RateLimitError WITH
+        the post-send caveat."""
+        actions = _actions(mock_page, _reads("Jane\n\nConnect\nMore\n"))
+
+        async def submit_and_throttle(_note):
+            self._record_429(retry_after=180)
+            return True, False, None
+
+        with (
+            browser_call_record(),
+            _not_on_sent_list(actions),
+            patch.object(
+                actions,
+                "_read_action_signals",
+                new_callable=AsyncMock,
+                side_effect=[_signals(invite=True), post_signals],
+            ),
+            patch.object(PageNavigator, "_navigate_to_page", new_callable=AsyncMock),
+            patch.object(
+                actions, "_submit_invite_dialog", side_effect=submit_and_throttle
+            ),
+        ):
+            with pytest.raises(RateLimitError) as caught:
+                await actions.connect_with_person("testuser")
+
+        assert caught.value.suggested_wait_time == 180
+        assert caught.value.caveat == (
+            "An invitation may have been sent; check get_sent_invitations before retrying."
+        )
+
+    async def test_post_send_check_rate_limit_attaches_caveat(self, mock_page):
+        """A RateLimitError from check_rate_limit during _verify_sent carries
+        the post-send caveat."""
+        actions = _actions(mock_page, _reads("Jane\n\nConnect\nMore\n"))
+
+        with (
+            patch.object(
+                actions,
+                "_read_action_signals",
+                new_callable=AsyncMock,
+                return_value=_signals(invite=True),
+            ),
+            patch.object(PageNavigator, "_navigate_to_page", new_callable=AsyncMock),
+            patch.object(
+                actions,
+                "_submit_invite_dialog",
+                new_callable=AsyncMock,
+                return_value=(True, False, None),
+            ),
+            patch.object(
+                PageSession,
+                "check_rate_limit",
+                new_callable=AsyncMock,
+                side_effect=RateLimitError("Rate limit page", suggested_wait_time=60),
+            ),
+            pytest.raises(RateLimitError) as caught,
+        ):
+            await actions.connect_with_person("testuser")
+
+        assert caught.value.suggested_wait_time == 60
+        assert caught.value.caveat == (
+            "An invitation may have been sent; check get_sent_invitations before retrying."
+        )

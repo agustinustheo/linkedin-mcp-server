@@ -707,6 +707,43 @@ class TestSentInvitationsLookup:
         assert await self._pending(dom_page, html, "jo.doe") is True
         assert await self._pending(dom_page, html, "joxdoe") is False
 
+    @pytest.mark.parametrize(
+        ("href", "query_names"),
+        [
+            ("https://www.linkedin.com/in/TestUser/", ["testuser"]),
+            ("https://www.linkedin.com/in/testuser", ["TestUser"]),
+            (
+                "https://www.linkedin.com/in/testuser?miniProfileUrn=urn%3Ali%3Afs_miniProfile%3A1",
+                ["testuser"],
+            ),
+            (
+                "https://www.linkedin.com/in/j%C3%BCrgen-m%C3%BCller",
+                ["jürgen-müller"],
+            ),
+            (
+                "https://www.linkedin.com/in/j%25C3%25BCrgen-m%25C3%25BCller/",
+                ["Jürgen-Müller"],
+            ),
+            (
+                "https://www.linkedin.com/in/new-vanity",
+                ["old-vanity", "new-vanity"],
+            ),
+        ],
+        ids=[
+            "mixed-case-href",
+            "no-trailing-slash",
+            "query-without-slash",
+            "percent-encoded-non-ascii",
+            "double-encoded-non-ascii",
+            "alias-list-match",
+        ],
+    )
+    async def test_matches_normalized_vanity_variants(
+        self, dom_page, href, query_names
+    ):
+        await dom_page.set_content(_page_html(f'<a href="{href}">Member</a>'))
+        assert bool(await dom_page.evaluate(INVITATION_PENDING_JS, query_names)) is True
+
 
 # --- Captured top cards (live, read-only, 2026-12-03) ------------------------
 #
