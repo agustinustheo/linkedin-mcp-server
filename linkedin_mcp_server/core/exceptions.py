@@ -48,9 +48,16 @@ class AccountRestrictedError(LinkedInOperationError):
 class RateLimitError(LinkedInOperationError):
     """Raised when rate limiting is detected."""
 
-    def __init__(self, message: str, suggested_wait_time: int = 300):
+    def __init__(
+        self,
+        message: str,
+        suggested_wait_time: int = 300,
+        *,
+        caveat: str | None = None,
+    ):
         super().__init__(message)
         self.suggested_wait_time = suggested_wait_time
+        self.caveat = caveat
 
 
 class ElementNotFoundError(LinkedInOperationError):

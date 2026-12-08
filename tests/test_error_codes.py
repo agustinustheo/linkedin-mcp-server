@@ -225,6 +225,28 @@ async def test_a_client_reads_the_code_beside_the_message(
         assert [block.text for block in result.content] == [text]
 
 
+def test_rate_limit_error_appends_caveat_only_when_set():
+    with pytest.raises(CodedToolError) as plain:
+        raise_tool_error(RateLimitError("x", suggested_wait_time=120))
+    assert (
+        str(plain.value) == "Rate limit detected. Wait 120 seconds before trying again."
+    )
+    assert plain.value.code is C.RATE_LIMITED
+    assert plain.value.retry_after == 120
+
+    caveat = (
+        "An invitation may have been sent; check get_sent_invitations before retrying."
+    )
+    with pytest.raises(CodedToolError) as with_caveat:
+        raise_tool_error(RateLimitError("x", suggested_wait_time=120, caveat=caveat))
+    assert (
+        str(with_caveat.value)
+        == f"Rate limit detected. Wait 120 seconds before trying again. {caveat}"
+    )
+    assert with_caveat.value.code is C.RATE_LIMITED
+    assert with_caveat.value.retry_after == 120
+
+
 def test_an_unreachable_linkedin_tells_the_caller_the_session_was_kept():
     failure = LinkedInUnreachableError(
         "LinkedIn could not be reached (TimeoutError). "
