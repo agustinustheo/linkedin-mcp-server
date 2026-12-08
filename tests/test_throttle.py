@@ -17,6 +17,7 @@ from fastmcp.exceptions import ToolError
 
 from linkedin_mcp_server.core.throttle import (
     browser_call_record,
+    document_throttled,
     reset_throttle_record,
     throttle_evidence,
     throttled_count,
@@ -36,15 +37,26 @@ def response(
     url: str = "https://www.linkedin.com/messaging/thread/2-abc/",
     *,
     headers: dict[str, str] | None = None,
+    resource_type: str | None = None,
+    frame: Any = None,
 ) -> SimpleNamespace:
     """A stand-in for the Playwright ``Response`` handed to the listener."""
+    req = Request()
+    if resource_type is not None:
+        req.resource_type = resource_type
     return SimpleNamespace(
-        status=status, url=url, headers=headers or {}, request=Request()
+        status=status,
+        url=url,
+        headers=headers or {},
+        request=req,
+        frame=frame,
     )
 
 
 class Request:
     """A stand-in for a Playwright ``Request``, weak-referenceable like one."""
+
+    resource_type: str | None = None
 
 
 def handlers() -> dict[str, Callable[[Any], None]]:
@@ -159,6 +171,81 @@ class TestWhatTheListenerRecords:
 
         assert throttled_count() == 0
         assert throttle_evidence() is None
+
+    def test_main_frame_document_refusal_sets_document_throttled(self):
+        page = MagicMock()
+        watch_responses(page)
+        listeners = {call.args[0]: call.args[1] for call in page.on.call_args_list}
+        doc = response(
+            429,
+            "https://www.linkedin.com/in/testuser/",
+            resource_type="document",
+            frame=page.main_frame,
+        )
+        listeners["request"](doc.request)
+        listeners["response"](doc)
+
+        assert document_throttled() is True
+        assert throttled_count() == 1
+
+        reset_throttle_record()
+        assert document_throttled() is False
+
+    @pytest.mark.parametrize("resource_type", ["beacon", "fetch", "xhr", "image"])
+    def test_subresource_refusal_does_not_set_document_throttled(self, resource_type):
+        page = MagicMock()
+        watch_responses(page)
+        listeners = {call.args[0]: call.args[1] for call in page.on.call_args_list}
+        sub = response(
+            429,
+            "https://www.linkedin.com/li/track",
+            resource_type=resource_type,
+            frame=page.main_frame,
+        )
+        listeners["request"](sub.request)
+        listeners["response"](sub)
+
+        assert throttled_count() == 1
+        assert throttle_evidence() is not None
+        assert document_throttled() is False
+
+    def test_subframe_document_refusal_does_not_set_document_throttled(self):
+        page = MagicMock()
+        watch_responses(page)
+        listeners = {call.args[0]: call.args[1] for call in page.on.call_args_list}
+        subframe = MagicMock()
+        iframe_doc = response(
+            429,
+            "https://www.linkedin.com/embed/frame",
+            resource_type="document",
+            frame=subframe,
+        )
+        listeners["request"](iframe_doc.request)
+        listeners["response"](iframe_doc)
+
+        assert throttled_count() == 1
+        assert document_throttled() is False
+
+    def test_service_worker_frame_error_still_counts_without_document_flag(self):
+        page = MagicMock()
+        watch_responses(page)
+        listeners = {call.args[0]: call.args[1] for call in page.on.call_args_list}
+        req = Request()
+        req.resource_type = "document"
+        sw = MagicMock(
+            status=429,
+            url="https://www.linkedin.com/sw/fetch",
+            headers={},
+            request=req,
+        )
+        type(sw).frame = property(
+            lambda self: (_ for _ in ()).throw(RuntimeError("service worker"))
+        )
+        listeners["request"](req)
+        listeners["response"](sw)
+
+        assert throttled_count() == 1
+        assert document_throttled() is False
 
 
 @pytest.mark.usefixtures("in_a_browser_call")
@@ -411,3 +498,36 @@ class TestTheRecordBelongsToOneCall:
 
         assert throttled_count() == 1
         assert seen["evidence"] is None
+
+    async def test_a_browserless_call_sees_no_document_throttled(self):
+        from linkedin_mcp_server.sequential_tool_middleware import (
+            SequentialToolExecutionMiddleware,
+        )
+
+        page = MagicMock()
+        watch_responses(page)
+        listeners = {call.args[0]: call.args[1] for call in page.on.call_args_list}
+        doc = response(
+            429,
+            "https://www.linkedin.com/in/testuser/",
+            resource_type="document",
+            frame=page.main_frame,
+        )
+        with browser_call_record():
+            listeners["request"](doc.request)
+            listeners["response"](doc)
+            assert document_throttled() is True
+
+        seen: dict[str, bool] = {}
+
+        async def call_next(context):
+            seen["doc"] = document_throttled()
+            return "ok"
+
+        context = MagicMock()
+        context.message.name = "get_session_status"
+        context.fastmcp_context = None
+
+        await SequentialToolExecutionMiddleware().on_call_tool(context, call_next)
+
+        assert seen["doc"] is False

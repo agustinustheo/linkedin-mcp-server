@@ -28,13 +28,13 @@ not a person.
 from __future__ import annotations
 
 import logging
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
-from weakref import WeakKeyDictionary, WeakSet
+from weakref import WeakKeyDictionary, WeakSet, ref as weakref_ref
 
 from .destination import is_linkedin_landing
 
@@ -50,9 +50,12 @@ class ThrottleHit:
     status: int
     url: str
     retry_after: int | None = None
+    is_main_document: bool = False
 
 
 _latest: ThrottleHit | None = None
+#: Most recent throttled top-level document navigation on the main frame.
+_latest_document: ThrottleHit | None = None
 #: The longest Retry-After any refusal carried during this call. Kept apart
 #: from `_latest`, whose own header may be absent when another refusal with
 #: one arrived first.
@@ -60,12 +63,28 @@ _longest_retry_after: int | None = None
 _statuses: set[int] = set()
 _count: int = 0
 _watched: WeakSet[Any] = WeakSet()
+_MISSING = object()
 
 # Which call each request was sent during. The record is cleared as a call
 # starts, but a request the previous call sent can still be answered after
 # that, and its refusal is no evidence about the call that is running now.
 _call: int = 0
 _sent_during: WeakKeyDictionary[Any, int] = WeakKeyDictionary()
+
+
+def _make_recorder(page: Any) -> Callable[[Any], None]:
+    """Build a response listener bound weakly to *page* when possible."""
+    try:
+        page_ref: Callable[[], Any] = weakref_ref(page)
+    except TypeError:
+
+        def page_ref() -> Any:
+            return page
+
+    def _on_response(response: Any) -> None:
+        _record(response, page=page_ref())
+
+    return _on_response
 
 
 def watch_responses(page: Any) -> None:
@@ -79,7 +98,7 @@ def watch_responses(page: Any) -> None:
         # only cost of registering twice is a doubled count.
         logger.debug("Page is not weak-referenceable; watching it anyway")
     page.on("request", _note_request)
-    page.on("response", _record)
+    page.on("response", _make_recorder(page))
 
 
 # Whether the running task is a call that owns the browser. The record
@@ -106,10 +125,11 @@ def browser_call_record() -> Generator[None]:
 
 def reset_throttle_record() -> None:
     """Forget the previous call's evidence."""
-    global _call, _count, _latest, _longest_retry_after
+    global _call, _count, _latest, _latest_document, _longest_retry_after
     _call += 1
     _count = 0
     _latest = None
+    _latest_document = None
     _longest_retry_after = None
     _statuses.clear()
 
@@ -122,6 +142,14 @@ def throttled_count() -> int:
 def throttled_retry_after() -> int | None:
     """The longest ``Retry-After`` LinkedIn sent with a refusal this call."""
     return _longest_retry_after
+
+
+def document_throttled() -> bool:
+    """Whether a main-frame document navigation was throttled during this call.
+
+    False outside a browser call, whose record belongs to another call.
+    """
+    return _latest_document is not None and _owns_the_browser.get()
 
 
 def throttle_evidence() -> str | None:
@@ -197,9 +225,29 @@ def _sent_before_this_call(response: Any) -> bool:
     return sent is not None and sent != _call
 
 
-def _record(response: Any) -> None:
+def _is_main_document(response: Any, page: Any = None) -> bool:
+    """Whether *response* is a top-level document navigation on the main frame.
+
+    Wrapped defensively because service-worker responses raise on ``.frame``
+    and test doubles may omit ``resource_type`` or ``frame``.
+    """
+    try:
+        request = response.request
+        if getattr(request, "resource_type", None) != "document":
+            return False
+        frame = response.frame
+        if frame is None:
+            return False
+        if page is not None:
+            return bool(frame == page.main_frame)
+        return getattr(frame, "parent_frame", _MISSING) is None
+    except Exception:
+        return False
+
+
+def _record(response: Any, *, page: Any = None) -> None:
     """Note one response. Registered on the page; never raises into Playwright."""
-    global _count, _latest, _longest_retry_after
+    global _count, _latest, _latest_document, _longest_retry_after
 
     try:
         status = int(response.status)
@@ -210,13 +258,20 @@ def _record(response: Any) -> None:
         # portal answering for it would be misreported as LinkedIn's wait.
         if not is_linkedin_landing(url) or _sent_before_this_call(response):
             return
-        hit = ThrottleHit(status=status, url=url, retry_after=_retry_after(response))
+        hit = ThrottleHit(
+            status=status,
+            url=url,
+            retry_after=_retry_after(response),
+            is_main_document=_is_main_document(response, page=page),
+        )
     except Exception:
         logger.debug("Could not read a response status", exc_info=True)
         return
 
     _count += 1
     _latest = hit
+    if hit.is_main_document:
+        _latest_document = hit
     if hit.retry_after is not None:
         _longest_retry_after = max(_longest_retry_after or 0, hit.retry_after)
     _statuses.add(status)
