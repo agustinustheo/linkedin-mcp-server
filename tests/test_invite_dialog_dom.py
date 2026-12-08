@@ -516,8 +516,8 @@ async def test_replacement_visible_upsell_after_dialog_close_is_detected(
         "Hello"
     )
 
-    assert submitted is False
-    assert note_sent is False
+    assert submitted is True
+    assert note_sent is True
     assert note_limit is not None
     assert "Out of free notes" in note_limit
     assert "Stale hidden" not in note_limit

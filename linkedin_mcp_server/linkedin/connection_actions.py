@@ -51,7 +51,11 @@ from linkedin_mcp_server.core.exceptions import (
     OffLinkedInLandingError,
     RateLimitError,
 )
-from linkedin_mcp_server.core.throttle import throttle_evidence, throttled_retry_after
+from linkedin_mcp_server.core.throttle import (
+    document_throttled,
+    throttle_evidence,
+    throttled_retry_after,
+)
 import linkedin_mcp_server.linkedin.connection as connection
 from linkedin_mcp_server.linkedin.connection import ActionSignals
 from linkedin_mcp_server.linkedin.identifiers import (
@@ -1215,15 +1219,17 @@ class ConnectionActions:
         """Submit the invite dialog opened by the custom-invite deeplink.
 
         Returns ``(submitted, note_sent, note_limit_message)``.
-        ``submitted`` means Send was clicked, not that LinkedIn recorded
-        the invitation; only the verification re-read says that.
+        ``submitted`` means Send was clicked and the caller must verify via
+        ``_verify_sent`` before concluding whether an invitation went out.
 
         ``note_sent`` reports *delivery*, not textarea fill — it stays
-        False on any failure path, including the Premium upsell that
-        LinkedIn shows when the free personalized-note quota is exhausted.
-        ``note_limit_message`` is the raw LinkedIn Premium dialog text when
-        the upsell was detected; in that case ``submitted`` is False, the
-        dialog is dismissed, and callers should surface that text directly.
+        False on any pre-close failure path, including a Premium upsell that
+        blocks opening/filling the note or replaces the dialog in place
+        (``dialog_closed`` is False). When Send was clicked and the invite
+        dialog closed before a visible Premium dialog appeared, ``submitted``
+        is True alongside ``note_limit_message`` so the caller verifies first
+        and reports ``custom_note_limit_reached`` only if the invitation is
+        not pending.
 
         All interaction uses structural selectors and the footer geometry
         of ``INVITE_DIALOG_SCAN_JS`` — no localized text matching. Owns dialog cleanup: the dialog is
@@ -1348,6 +1354,8 @@ class ConnectionActions:
             if note_limit_message is not None:
                 logger.info("Premium upsell modal intercepted invite submit")
                 await self._dismiss_dialog()
+                if dialog_closed:
+                    return True, note_filled, note_limit_message
                 return False, False, note_limit_message
 
         return True, note_filled, None
@@ -1538,14 +1546,14 @@ class ConnectionActions:
         profile: dict[str, Any] | None = None,
         after_send: bool = False,
     ) -> None:
-        """Raise ``RateLimitError`` when throttling was observed during this call.
+        """Raise ``RateLimitError`` on page-level throttling during this call.
 
-        Checks both the page response listener (``throttle_evidence``) and a
-        ``main_profile`` section error with ``error_type == "rate_limit"``, so
-        the error feeds ``paging_guard`` instead of silently returning a
-        non-confirmed status.
+        Checks for a throttled top-level document navigation
+        (``document_throttled``) or a ``main_profile`` section error with
+        ``error_type == "rate_limit"``. Subresource/beacon 429s alone are not
+        proof of a blocked connect flow and do not raise here.
         """
-        evidence = throttle_evidence()
+        doc_throttled = document_throttled()
         section_error = (
             (profile or {}).get("section_errors", {}).get("main_profile", {})
         )
@@ -1553,8 +1561,9 @@ class ConnectionActions:
             isinstance(section_error, dict)
             and section_error.get("error_type") == "rate_limit"
         )
-        if evidence is None and not section_rate_limited:
+        if not doc_throttled and not section_rate_limited:
             return
+        evidence = throttle_evidence() if doc_throttled else None
         message = (
             evidence
             or (
@@ -1612,17 +1621,27 @@ class ConnectionActions:
         return "the invite dialog did not open"
 
     async def _verify_sent(
-        self, username: str, url: str, page_text: str, note_sent: bool
+        self,
+        username: str,
+        url: str,
+        page_text: str,
+        note_sent: bool,
+        *,
+        note_limit_message: str | None = None,
     ) -> dict[str, Any]:
         """Report a clicked Send as sent only once LinkedIn shows it pending.
 
         Waits a randomized settle delay after Send, then performs one light
         profile re-read (navigate, check_rate_limit, wait for ``main``, read
         action signals — no scrolling, modal dismissal, or URN extraction).
+        Non-operational exceptions during that re-read are logged and fall
+        through to the sent-list check with ``verified_state == "unknown"``.
         When the profile does not show Pending, falls back to one sent-list
-        check. Anything short of pending is not ``connected``:
-        ``send_failed`` while the profile still offers Connect,
-        ``unconfirmed`` otherwise, both naming the state observed.
+        check. Anything short of pending is not ``connected``: when a Premium
+        upsell appeared after the invite dialog closed, reports
+        ``custom_note_limit_reached``; otherwise ``send_failed`` while the
+        profile still offers Connect, ``unconfirmed`` otherwise, both naming
+        the state observed.
         """
         settle = (
             random.uniform(*_VERIFY_SETTLE_S)
@@ -1631,17 +1650,28 @@ class ConnectionActions:
         )
         await asyncio.sleep(settle)
 
+        verified_state = "unknown"
         try:
-            await self._navigator._navigate_to_page(url)
-            await self._session.check_rate_limit()
             try:
-                await self._session.page.wait_for_selector("main", timeout=5000)
-            except PlaywrightTimeoutError:
+                await self._navigator._navigate_to_page(url)
+                await self._session.check_rate_limit()
+                try:
+                    await self._session.page.wait_for_selector("main", timeout=5000)
+                except PlaywrightTimeoutError:
+                    logger.debug(
+                        "Profile main did not appear during post-send verification"
+                    )
+                verified_signals = await self._read_action_signals(username)
+                verified_state = connection.detect_connection_state(verified_signals)
+            except LinkedInOperationError:
+                raise
+            except Exception:
                 logger.debug(
-                    "Profile main did not appear during post-send verification"
+                    "Post-send profile re-read failed; falling back to sent list",
+                    exc_info=True,
                 )
-            verified_signals = await self._read_action_signals(username)
-            verified_state = connection.detect_connection_state(verified_signals)
+                verified_state = "unknown"
+
             if verified_state != "pending" and await self._pending_elsewhere(
                 username, self._profile_vanity(username)
             ):
@@ -1670,6 +1700,14 @@ class ConnectionActions:
                 state_after_send="pending",
             )
         self._raise_if_throttled(after_send=True)
+        if note_limit_message is not None:
+            return _connection_result(
+                url,
+                "custom_note_limit_reached",
+                note_limit_message,
+                note_sent=False,
+                profile=page_text,
+            )
         logger.warning(
             "Send clicked for %s but LinkedIn shows no pending invitation "
             "(state after send: %s)",
@@ -1815,6 +1853,14 @@ class ConnectionActions:
             submitted, note_sent, note_limit_message = await self._submit_invite_dialog(
                 note
             )
+            if submitted:
+                return await self._verify_sent(
+                    username,
+                    url,
+                    page_text,
+                    note_sent,
+                    note_limit_message=note_limit_message,
+                )
             if note_limit_message is not None:
                 return result(
                     "custom_note_limit_reached",
@@ -1822,8 +1868,6 @@ class ConnectionActions:
                     note_sent=False,
                     profile=page_text,
                 )
-            if submitted:
-                return await self._verify_sent(username, url, page_text, note_sent)
             # The deeplink did not give a usable dialog. Before trying again
             # by click, make sure the first attempt did not land after all.
             logger.info(
@@ -1917,6 +1961,14 @@ class ConnectionActions:
             submitted, note_sent, note_limit_message = await self._submit_invite_dialog(
                 note
             )
+            if submitted:
+                return await self._verify_sent(
+                    username,
+                    url,
+                    page_text,
+                    note_sent,
+                    note_limit_message=note_limit_message,
+                )
             if note_limit_message is not None:
                 return result(
                     "custom_note_limit_reached",
@@ -1924,8 +1976,6 @@ class ConnectionActions:
                     note_sent=False,
                     profile=page_text,
                 )
-            if submitted:
-                return await self._verify_sent(username, url, page_text, note_sent)
             logger.info(
                 "Custom-invite dialog for %s did not submit; falling back to "
                 "the More-menu Connect item",
@@ -2021,6 +2071,14 @@ class ConnectionActions:
             submitted, note_sent, note_limit_message = await self._submit_invite_dialog(
                 note
             )
+            if submitted:
+                return await self._verify_sent(
+                    username,
+                    url,
+                    page_text,
+                    note_sent,
+                    note_limit_message=note_limit_message,
+                )
             if note_limit_message is not None:
                 return _connection_result(
                     url,
@@ -2029,8 +2087,6 @@ class ConnectionActions:
                     note_sent=False,
                     profile=page_text,
                 )
-            if submitted:
-                return await self._verify_sent(username, url, page_text, note_sent)
             self._raise_if_throttled(after_send=False)
             return _connection_result(
                 url,
