@@ -54,6 +54,7 @@ from linkedin_mcp_server.core.exceptions import (
 from linkedin_mcp_server.core.throttle import (
     document_throttled,
     throttle_evidence,
+    throttled_count,
     throttled_retry_after,
 )
 import linkedin_mcp_server.linkedin.connection as connection
@@ -792,6 +793,7 @@ class ConnectionActions:
         self._session = session
         self._navigator = navigator
         self._read_main_profile = read_main_profile
+        self._throttle_mark_at_send: int | None = None
 
     async def _dialog_is_open(self, *, timeout: int = 1000) -> bool:
         """Wait up to ``timeout`` ms for a visible invite-capable dialog.
@@ -1225,11 +1227,13 @@ class ConnectionActions:
         ``note_sent`` reports *delivery*, not textarea fill — it stays
         False on any pre-close failure path, including a Premium upsell that
         blocks opening/filling the note or replaces the dialog in place
-        (``dialog_closed`` is False). When Send was clicked and the invite
-        dialog closed before a visible Premium dialog appeared, ``submitted``
-        is True alongside ``note_limit_message`` so the caller verifies first
-        and reports ``custom_note_limit_reached`` only if the invitation is
-        not pending.
+        (``dialog_closed`` is False), and also when a visible Premium dialog
+        appears after the invite dialog closes (note delivery is unproven
+        when LinkedIn shows the quota upsell). When Send was clicked and the
+        invite dialog closed before a visible Premium dialog appeared,
+        ``submitted`` is True alongside ``note_limit_message`` so the caller
+        verifies first and reports ``custom_note_limit_reached`` only if the
+        invitation is not pending.
 
         All interaction uses structural selectors and the footer geometry
         of ``INVITE_DIALOG_SCAN_JS`` — no localized text matching. Owns dialog cleanup: the dialog is
@@ -1319,8 +1323,10 @@ class ConnectionActions:
                 return False, False, None
             await self._wait_primary_enabled()
 
+        self._throttle_mark_at_send = throttled_count()
         sent = await self._click_dialog_primary_button()
         if not sent:
+            self._throttle_mark_at_send = None
             # The Send click can also fail because LinkedIn swapped the
             # invite dialog for the Premium upsell at submit time — the
             # original primary button is then detached or pointer-event
@@ -1355,7 +1361,7 @@ class ConnectionActions:
                 logger.info("Premium upsell modal intercepted invite submit")
                 await self._dismiss_dialog()
                 if dialog_closed:
-                    return True, note_filled, note_limit_message
+                    return True, False, note_limit_message
                 return False, False, note_limit_message
 
         return True, note_filled, None
@@ -1546,14 +1552,22 @@ class ConnectionActions:
         profile: dict[str, Any] | None = None,
         after_send: bool = False,
     ) -> None:
-        """Raise ``RateLimitError`` on page-level throttling during this call.
+        """Raise ``RateLimitError`` on throttling that explains a failure.
 
-        Checks for a throttled top-level document navigation
+        Pre-send checks require a throttled top-level document navigation
         (``document_throttled``) or a ``main_profile`` section error with
-        ``error_type == "rate_limit"``. Subresource/beacon 429s alone are not
-        proof of a blocked connect flow and do not raise here.
+        ``error_type == "rate_limit"``, so pre-send beacon/subresource 429s
+        alone do not raise. After Send was clicked (``after_send=True``), any
+        new LinkedIn refusal recorded after ``_throttle_mark_at_send``
+        (including an XHR/fetch 429/999 on the invite submit request itself)
+        also raises with the post-send caveat.
         """
         doc_throttled = document_throttled()
+        post_send_throttled = (
+            after_send
+            and self._throttle_mark_at_send is not None
+            and throttled_count() > self._throttle_mark_at_send
+        )
         section_error = (
             (profile or {}).get("section_errors", {}).get("main_profile", {})
         )
@@ -1561,9 +1575,11 @@ class ConnectionActions:
             isinstance(section_error, dict)
             and section_error.get("error_type") == "rate_limit"
         )
-        if not doc_throttled and not section_rate_limited:
+        if not doc_throttled and not post_send_throttled and not section_rate_limited:
             return
-        evidence = throttle_evidence() if doc_throttled else None
+        evidence = (
+            throttle_evidence() if (doc_throttled or post_send_throttled) else None
+        )
         message = (
             evidence
             or (
@@ -1707,6 +1723,7 @@ class ConnectionActions:
                 note_limit_message,
                 note_sent=False,
                 profile=page_text,
+                state_after_send=verified_state,
             )
         logger.warning(
             "Send clicked for %s but LinkedIn shows no pending invitation "
@@ -1779,6 +1796,7 @@ class ConnectionActions:
         reachable) or the state it read, with ``dry_run: true`` and a
         ``detection`` report.
         """
+        self._throttle_mark_at_send = None
         username = normalize_person_identifier(username)
         url = person_profile_url(username, "/")
         detection: dict[str, Any] = {}

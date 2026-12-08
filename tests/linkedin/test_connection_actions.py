@@ -1608,7 +1608,7 @@ class TestInviteDialog:
         ):
             result = await actions._submit_invite_dialog("Hello")
 
-        assert result == (True, True, PREMIUM_MESSAGE)
+        assert result == (True, False, PREMIUM_MESSAGE)
         mock_message.assert_awaited_once_with(timeout=500)
         mock_dismiss.assert_awaited_once()
 
@@ -2419,7 +2419,7 @@ class TestVerifySentResilienceAndPostCloseUpsell:
             result = await actions.connect_with_person("testuser", note="Hello")
 
         assert result["status"] == "connected"
-        assert result["note_sent"] is True
+        assert result["note_sent"] is False
         assert result["state_after_send"] == "pending"
         assert [c.args[0] for c in mock_nav.await_args_list][1] == (
             "https://www.linkedin.com/in/testuser/"
@@ -2479,6 +2479,7 @@ class TestVerifySentResilienceAndPostCloseUpsell:
         assert result["status"] == "custom_note_limit_reached"
         assert result["message"] == PREMIUM_MESSAGE
         assert result["note_sent"] is False
+        assert result["state_after_send"] == "connectable"
         assert [c.args[0] for c in mock_nav.await_args_list][1] == (
             "https://www.linkedin.com/in/testuser/"
         )
@@ -2537,6 +2538,7 @@ class TestVerifySentResilienceAndPostCloseUpsell:
         assert result["status"] == "custom_note_limit_reached"
         assert result["message"] == PREMIUM_MESSAGE
         assert result["note_sent"] is False
+        assert "state_after_send" not in result
         # Only navigated once (to the deeplink); never re-read the profile.
         mock_nav.assert_awaited_once()
         mock_sent_list.assert_not_awaited()
@@ -2655,19 +2657,13 @@ class TestThrottleRaisesRateLimit:
 
         assert result["status"] == "connect_unavailable"
 
-    async def test_beacon_only_429_post_send_returns_unconfirmed(self, mock_page):
-        """A beacon-only 429 during post-send does not turn an unconfirmed
-        send into a RateLimitError."""
+    async def test_beacon_429_before_send_does_not_raise_on_unconfirmed(
+        self, mock_page
+    ):
+        """A beacon 429 recorded before Send is clicked does not turn a later
+        unconfirmed send into a RateLimitError."""
         actions = _actions(mock_page, _reads("Jane\n\nConnect\nMore\n"))
-
-        async def submit_with_beacon_429(_note):
-            self._record_429(
-                mock_page,
-                retry_after=180,
-                resource_type="beacon",
-                url="https://www.linkedin.com/li/track",
-            )
-            return True, False, None
+        mock_page.wait_for_selector = AsyncMock(return_value=None)
 
         with (
             browser_call_record(),
@@ -2682,13 +2678,172 @@ class TestThrottleRaisesRateLimit:
                 ],
             ),
             patch.object(PageNavigator, "_navigate_to_page", new_callable=AsyncMock),
+            patch.object(PageSession, "check_rate_limit", new_callable=AsyncMock),
             patch.object(
-                actions, "_submit_invite_dialog", side_effect=submit_with_beacon_429
+                actions, "_dialog_is_open", new_callable=AsyncMock, return_value=True
+            ),
+            patch.object(
+                actions,
+                "_settle_invite_dialog",
+                new_callable=AsyncMock,
+                return_value={},
+            ),
+            patch.object(
+                actions,
+                "_click_dialog_primary_button",
+                new_callable=AsyncMock,
+                return_value=True,
             ),
         ):
+            # Recorded before Send is clicked (e.g. during profile/dialog load).
+            self._record_429(
+                mock_page,
+                retry_after=180,
+                resource_type="beacon",
+                url="https://www.linkedin.com/li/track",
+            )
             result = await actions.connect_with_person("testuser")
 
         assert result["status"] == "unconfirmed"
+
+    @pytest.mark.parametrize("resource_type", ["xhr", "fetch"], ids=["xhr", "fetch"])
+    async def test_xhr_or_fetch_429_after_send_raises_with_caveat(
+        self, mock_page, resource_type
+    ):
+        """An XHR/fetch 429 after Send is clicked (the invite submit request
+        itself) raises RateLimitError WITH the post-send caveat, even when a
+        pre-send beacon 429 also occurred earlier in the call."""
+        actions = _actions(mock_page, _reads("Jane\n\nConnect\nMore\n"))
+        mock_page.wait_for_selector = AsyncMock(return_value=None)
+
+        async def click_send_triggers_xhr_429():
+            self._record_429(
+                mock_page,
+                retry_after=180,
+                resource_type=resource_type,
+                url="https://www.linkedin.com/voyager/api/growth/normInvitations",
+            )
+            return True
+
+        with (
+            browser_call_record(),
+            _not_on_sent_list(actions),
+            patch.object(
+                actions,
+                "_read_action_signals",
+                new_callable=AsyncMock,
+                side_effect=[
+                    _signals(invite=True),
+                    _signals(compose=True, labeled_action=True),
+                ],
+            ),
+            patch.object(PageNavigator, "_navigate_to_page", new_callable=AsyncMock),
+            patch.object(PageSession, "check_rate_limit", new_callable=AsyncMock),
+            patch.object(
+                actions, "_dialog_is_open", new_callable=AsyncMock, return_value=True
+            ),
+            patch.object(
+                actions,
+                "_settle_invite_dialog",
+                new_callable=AsyncMock,
+                return_value={},
+            ),
+            patch.object(
+                actions,
+                "_click_dialog_primary_button",
+                side_effect=click_send_triggers_xhr_429,
+            ),
+        ):
+            # Earlier pre-send beacon 429 must not mask the post-send XHR 429.
+            self._record_429(
+                mock_page,
+                retry_after=60,
+                resource_type="beacon",
+                url="https://www.linkedin.com/li/track",
+            )
+            with pytest.raises(RateLimitError) as caught:
+                await actions.connect_with_person("testuser")
+
+        assert caught.value.suggested_wait_time == 180
+        assert caught.value.caveat == (
+            "An invitation may have been sent; check get_sent_invitations before retrying."
+        )
+        assert "/voyager/api/growth/normInvitations" in str(caught.value)
+
+    async def test_throttle_mark_resets_between_connect_calls(self, mock_page):
+        """A send mark from an earlier connect_with_person call does not carry
+        over to a later call on the same ConnectionActions instance."""
+        actions = _actions(
+            mock_page,
+            _reads("Jane\n\nConnect\nMore\n", "Bob\n\nConnect\nMore\n"),
+        )
+        mock_page.wait_for_selector = AsyncMock(return_value=None)
+
+        # Call 1: clicks Send and confirms pending (sets _throttle_mark_at_send = 0).
+        with (
+            browser_call_record(),
+            patch.object(
+                actions,
+                "_read_action_signals",
+                new_callable=AsyncMock,
+                side_effect=[
+                    _signals(invite=True),
+                    _signals(labeled_anchor=True, pending_control=True),
+                ],
+            ),
+            patch.object(PageNavigator, "_navigate_to_page", new_callable=AsyncMock),
+            patch.object(PageSession, "check_rate_limit", new_callable=AsyncMock),
+            patch.object(
+                actions, "_dialog_is_open", new_callable=AsyncMock, return_value=True
+            ),
+            patch.object(
+                actions,
+                "_settle_invite_dialog",
+                new_callable=AsyncMock,
+                return_value={},
+            ),
+            patch.object(
+                actions,
+                "_click_dialog_primary_button",
+                new_callable=AsyncMock,
+                return_value=True,
+            ),
+        ):
+            first = await actions.connect_with_person("jane")
+        assert first["status"] == "connected"
+
+        # Call 2: starts a fresh call where the mark is reset; a beacon 429
+        # without a Send mark from this call must not raise.
+        with (
+            browser_call_record(),
+            _not_on_sent_list(actions),
+            patch.object(
+                actions,
+                "_read_action_signals",
+                new_callable=AsyncMock,
+                side_effect=[
+                    _signals(invite=True),
+                    _signals(compose=True, labeled_action=True),
+                ],
+            ),
+            patch.object(PageNavigator, "_navigate_to_page", new_callable=AsyncMock),
+            patch.object(PageSession, "check_rate_limit", new_callable=AsyncMock),
+            patch.object(
+                actions,
+                "_submit_invite_dialog",
+                new_callable=AsyncMock,
+                return_value=(True, False, None),
+            ),
+        ):
+            self._record_429(
+                mock_page,
+                retry_after=90,
+                resource_type="beacon",
+                url="https://www.linkedin.com/li/track",
+            )
+            second = await actions.connect_with_person("bob")
+
+        assert second["status"] == "unconfirmed"
 
     @pytest.mark.parametrize(
         "post_signals",
