@@ -334,6 +334,9 @@ def register_person_tools(
             process, so whether the invitation was sent is unknown. It carries
             ``retry_safe: False`` and no ``note_sent``; check the profile
             before calling again, because a repeat may invite twice.
+
+            A ``rate_limited`` error after a clicked Send carries "An invitation
+            may have been sent; check get_sent_invitations before retrying."
         """
         linkedin_username = normalize_person_identifier(linkedin_username)
         extractor = await get_ready_extractor(ctx, tool_name="connect_with_person")

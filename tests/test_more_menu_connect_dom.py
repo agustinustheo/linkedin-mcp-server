@@ -702,7 +702,10 @@ class TestTheWholeFlow:
         )
         sent_list.assert_not_awaited()
 
-    async def test_a_connected_profile_is_never_sent_to(self, dom_page):
+    async def test_a_connected_profile_is_never_sent_to(self, dom_page, monkeypatch):
+        import linkedin_mcp_server.linkedin.connection_actions as ca
+
+        monkeypatch.setattr(ca, "_MENU_SCAN_INTERVAL_S", 0.05)
         await self._load(
             dom_page,
             _fixture("connected_action_row_theo.html"),
@@ -720,7 +723,12 @@ class TestTheWholeFlow:
         assert result["status"] == "already_connected"
         assert await dom_page.evaluate("document.body.dataset.invite") is None
 
-    async def test_pending_in_the_menu_is_reported_and_not_sent(self, dom_page):
+    async def test_pending_in_the_menu_is_reported_and_not_sent(
+        self, dom_page, monkeypatch
+    ):
+        import linkedin_mcp_server.linkedin.connection_actions as ca
+
+        monkeypatch.setattr(ca, "_MENU_SCAN_INTERVAL_S", 0.05)
         await self._load(
             dom_page,
             _fixture("follow_primary_action_row_theo.html"),

@@ -14,6 +14,7 @@ import pytest
 from patchright.async_api import Page, async_playwright
 
 from linkedin_mcp_server.core.exceptions import OffLinkedInLandingError
+import linkedin_mcp_server.linkedin.connection_actions as ca
 from linkedin_mcp_server.linkedin.connection_actions import ConnectionActions
 from linkedin_mcp_server.linkedin.navigation import PageNavigator
 from linkedin_mcp_server.linkedin.session import PageSession
@@ -97,7 +98,8 @@ async def test_invite_is_sent_past_an_open_chat_overlay(dom_page, body):
     assert await dom_page.evaluate("document.body.dataset.chat") is None
 
 
-async def test_chat_overlay_alone_is_not_an_invite_dialog(dom_page):
+async def test_chat_overlay_alone_is_not_an_invite_dialog(dom_page, monkeypatch):
+    monkeypatch.setattr(ca, "_DIALOG_OPEN_TIMEOUT_MS", 200)
     await dom_page.set_content(
         f"<!DOCTYPE html><html><body>{CHAT_OVERLAY}</body></html>"
     )
@@ -311,7 +313,8 @@ async def test_send_is_the_footers_last_button(dom_page, body):
     assert (submitted, note_sent, note_limit) == (True, False, None)
 
 
-async def test_a_disabled_send_is_not_clicked(dom_page):
+async def test_a_disabled_send_is_not_clicked(dom_page, monkeypatch):
+    monkeypatch.setattr(ca, "_DIALOG_DISMISS_TIMEOUT_MS", 200)
     await dom_page.set_content(
         f"<!DOCTYPE html><html><body>{DISABLED_SEND}</body></html>"
     )
@@ -335,3 +338,200 @@ async def test_the_scan_describes_the_dialog_without_clicking(dom_page):
     assert scan["primary"] is True and scan["primary_disabled"] is False
     assert scan["secondary"] is True
     assert await dom_page.evaluate("document.body.dataset.invite") is None
+
+
+async def test_quota_probe_never_clicks_send_when_dismiss_is_last_in_markup(
+    dom_page, monkeypatch
+):
+    """Regression: buttons.nth(btn_count - 2) clicked Send on DISMISS_LAST_IN_MARKUP.
+
+    Using _settle_invite_dialog() + _click_dialog_secondary_button() clicks
+    Add a note (secondary) and never clicks Send.
+    """
+    monkeypatch.setattr(ca, "_DIALOG_SETTLE_TIMEOUT_S", 0.5)
+    monkeypatch.setattr(ca, "_DIALOG_SETTLE_INTERVAL_S", 0.05)
+    monkeypatch.setattr(ca, "_DIALOG_DISMISS_TIMEOUT_MS", 200)
+    await dom_page.set_content(
+        f"<!DOCTYPE html><html><body>{DISMISS_LAST_IN_MARKUP}{CLOSES_ON_ESCAPE}"
+        "</body></html>"
+    )
+    actions = _actions(dom_page)
+    orig_upsell = actions._get_premium_upsell_message
+
+    async def fast_upsell(*_args: Any, **_kwargs: Any) -> str | None:
+        return await orig_upsell(timeout=150)
+
+    with patch.object(actions, "_get_premium_upsell_message", fast_upsell):
+        result = await actions._probe_invite_note_limit()
+
+    assert result is None
+    assert await dom_page.evaluate("document.body.dataset.invite") == "note"
+
+
+#: One-button informational modal (e.g. weekly limit "Got it"), no textarea.
+ONE_BUTTON_GOT_IT_MODAL = """
+  <div role="dialog" id="limit" style="position:relative;padding:40px 16px 16px">
+    <button aria-label="x" style="position:absolute;top:4px;right:4px"
+      onclick="document.body.dataset.clicked = 'dismiss'">x</button>
+    <h2>You've reached the weekly invitation limit</h2>
+    <p>Try again next week.</p>
+    <div class="footer">
+      <button onclick="document.body.dataset.clicked = 'got_it'">Got it</button>
+    </div>
+  </div>
+"""
+
+#: Note-entry dialog with a visible textarea and a single Send button in the footer.
+ONE_BUTTON_WITH_TEXTAREA = """
+  <div role="dialog" id="invite" style="position:relative;padding:40px 16px 16px">
+    <button aria-label="x" style="position:absolute;top:4px;right:4px"
+      onclick="document.body.dataset.invite = 'dismiss'">x</button>
+    <h2>Add a note</h2>
+    <textarea style="display:block;width:200px;height:60px"></textarea>
+    <div class="footer">
+      <button onclick="document.body.dataset.invite = 'sent';
+        document.body.dataset.note = document.querySelector('#invite textarea').value;
+        document.getElementById('invite').remove()">Send</button>
+    </div>
+  </div>
+"""
+
+
+async def test_one_button_got_it_modal_is_never_clicked(dom_page, monkeypatch):
+    monkeypatch.setattr(ca, "_DIALOG_SETTLE_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(ca, "_DIALOG_SETTLE_INTERVAL_S", 0.05)
+    monkeypatch.setattr(ca, "_DIALOG_DISMISS_TIMEOUT_MS", 200)
+    await dom_page.set_content(
+        f"<!DOCTYPE html><html><body>{ONE_BUTTON_GOT_IT_MODAL}{CLOSES_ON_ESCAPE}"
+        "</body></html>"
+    )
+    actions = _actions(dom_page)
+
+    scan = await actions._scan_invite_dialog(mark=False)
+    assert scan["found"] is True
+    assert scan["footer"] == 1
+    assert scan["primary"] is False
+
+    submitted, _, _ = await actions._submit_invite_dialog(None)
+    assert submitted is False
+    assert await dom_page.evaluate("document.body.dataset.clicked") is None
+
+
+async def test_one_button_dialog_with_visible_textarea_can_send(dom_page, monkeypatch):
+    monkeypatch.setattr(ca, "_DIALOG_SETTLE_INTERVAL_S", 0.05)
+    monkeypatch.setattr(ca, "_POST_CLOSE_UPSELL_TIMEOUT_MS", 150)
+    await dom_page.set_content(
+        f"<!DOCTYPE html><html><body>{ONE_BUTTON_WITH_TEXTAREA}</body></html>"
+    )
+    actions = _actions(dom_page)
+
+    scan = await actions._scan_invite_dialog(mark=False)
+    assert scan["primary"] is True
+    assert scan["textarea"] is True
+
+    submitted, note_sent, note_limit = await actions._submit_invite_dialog("Hi!")
+    assert (submitted, note_sent, note_limit) == (True, True, None)
+    assert await dom_page.evaluate("document.body.dataset.invite") == "sent"
+    assert await dom_page.evaluate("document.body.dataset.note") == "Hi!"
+
+
+#: Note dialog where Send starts disabled and enables 150 ms after input.
+DELAYED_ENABLE_NOTE_DIALOG = """
+  <div role="dialog" id="invite" style="position:relative;padding:40px 16px 16px">
+    <h2>Add a note</h2>
+    <textarea id="note-box" style="display:block;width:200px;height:60px"></textarea>
+    <div class="footer">
+      <button onclick="document.body.dataset.invite = 'cancel'">Cancel</button>
+      <button id="send-btn" disabled onclick="document.body.dataset.invite = 'sent';
+        document.body.dataset.note = document.getElementById('note-box').value;
+        document.getElementById('invite').remove()">Send</button>
+    </div>
+  </div>
+  <script>
+    document.getElementById('note-box').addEventListener('input', () => {
+      setTimeout(() => {
+        document.getElementById('send-btn').disabled = false;
+      }, 150);
+    });
+  </script>
+"""
+
+
+async def test_note_send_waits_for_disabled_send_button_to_enable(
+    dom_page, monkeypatch
+):
+    monkeypatch.setattr(ca, "_DIALOG_SETTLE_INTERVAL_S", 0.05)
+    monkeypatch.setattr(ca, "_POST_CLOSE_UPSELL_TIMEOUT_MS", 150)
+    await dom_page.set_content(
+        f"<!DOCTYPE html><html><body>{DELAYED_ENABLE_NOTE_DIALOG}</body></html>"
+    )
+
+    submitted, note_sent, note_limit = await _actions(dom_page)._submit_invite_dialog(
+        "Hello there"
+    )
+
+    assert (submitted, note_sent, note_limit) == (True, True, None)
+    assert await dom_page.evaluate("document.body.dataset.invite") == "sent"
+    assert await dom_page.evaluate("document.body.dataset.note") == "Hello there"
+
+
+#: Clicking Send closes the invite dialog and mounts a new visible Premium upsell.
+REPLACED_BY_UPSELL_DIALOG = """
+  <div role="dialog" id="hidden-old" style="display:none">
+    <p>Stale hidden banner</p>
+    <a href="https://www.linkedin.com/premium/old/">Old Premium</a>
+  </div>
+  <div role="dialog" id="invite" style="position:relative;padding:40px 16px 16px">
+    <h2>Add a note</h2>
+    <textarea style="display:block;width:200px;height:60px"></textarea>
+    <div class="footer">
+      <button>Cancel</button>
+      <button onclick="
+        document.getElementById('invite').remove();
+        setTimeout(() => {
+          const upsell = document.createElement('div');
+          upsell.setAttribute('role', 'dialog');
+          upsell.id = 'upsell';
+          upsell.innerHTML = '<p>Out of free notes this month</p>' +
+            '<a href=&quot;https://www.linkedin.com/premium/products/&quot;>Upgrade</a>';
+          document.body.appendChild(upsell);
+        }, 100);
+      ">Send</button>
+    </div>
+  </div>
+"""
+
+
+async def test_replacement_visible_upsell_after_dialog_close_is_detected(
+    dom_page, monkeypatch
+):
+    monkeypatch.setattr(ca, "_DIALOG_SETTLE_INTERVAL_S", 0.05)
+    monkeypatch.setattr(ca, "_DIALOG_DISMISS_TIMEOUT_MS", 200)
+    await dom_page.set_content(
+        f"<!DOCTYPE html><html><body>{REPLACED_BY_UPSELL_DIALOG}{CLOSES_ON_ESCAPE}"
+        "</body></html>"
+    )
+
+    submitted, note_sent, note_limit = await _actions(dom_page)._submit_invite_dialog(
+        "Hello"
+    )
+
+    assert submitted is True
+    assert note_sent is False
+    assert note_limit is not None
+    assert "Out of free notes" in note_limit
+    assert "Stale hidden" not in note_limit
+
+
+async def test_hidden_premium_upsell_dialog_is_ignored(dom_page):
+    await dom_page.set_content(
+        "<!DOCTYPE html><html><body>"
+        '<div role="dialog" style="display:none">'
+        "<p>Hidden upsell</p>"
+        '<a href="https://www.linkedin.com/premium/products/">Try Premium</a>'
+        "</div></body></html>"
+    )
+
+    message = await _actions(dom_page)._get_premium_upsell_message(timeout=150)
+
+    assert message is None

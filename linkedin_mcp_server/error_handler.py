@@ -492,9 +492,13 @@ def _shape_tool_error(exception: Exception, context: str = "") -> NoReturn:
 
     elif isinstance(exception, RateLimitError):
         wait_time = getattr(exception, "suggested_wait_time", 300)
+        caveat = getattr(exception, "caveat", None)
         logger.warning("Rate limit%s: %s (wait=%ds)", ctx, exception, wait_time)
+        message = f"Rate limit detected. Wait {wait_time} seconds before trying again."
+        if caveat:
+            message = f"{message} {caveat}"
         raise CodedToolError(
-            f"Rate limit detected. Wait {wait_time} seconds before trying again.",
+            message,
             ErrorCode.RATE_LIMITED,
             retry_after=wait_time,
         ) from exception
